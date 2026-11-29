@@ -82,3 +82,18 @@ func (s *ServerRepo) GetAll(ctx context.Context) (*[]Server, error) {
 
 	return &servers, nil
 }
+
+func (s *ServerRepo) GetServerByToken(ctx context.Context, token string) (*Server, error) {
+	row := s.db.Pool.QueryRow(ctx, `SELECT id, name, token, total_cpu, total_ram, total_space FROM servers
+						WHERE token=$1`, token)
+	var server Server
+
+	err := row.Scan(&server.ID, &server.Name, &server.Token, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace)
+	
+	if err != nil {
+		return nil, err
+	}
+
+	return &server, nil
+
+}
