@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/asim9115/incidentix/internal/api/database"
+	"github.com/jackc/pgx/v5"
 )
 
 type ServerRepo struct {
@@ -90,6 +92,10 @@ func (s *ServerRepo) GetServerByToken(ctx context.Context, token string) (*Serve
 
 	err := row.Scan(&server.ID, &server.Name, &server.Token, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace)
 	
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+
 	if err != nil {
 		return nil, err
 	}

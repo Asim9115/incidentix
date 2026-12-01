@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/asim9115/incidentix/internal/api/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -39,7 +40,19 @@ func (h *Handler) HandleHeartBeats(c *gin.Context) {
 		return
 	}
 
-	if err := h.metrics.StoreMetrics(c, rand.Text(), "HYMBRX6P", m.CPU.Usage, m.Memory.Usage, m.Disk.Usage, m.Timestamp); err != nil {
+	serverValue, ok := c.Get(middleware.ServerID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
+		return
+	}
+
+	serverID, ok := serverValue.(string)
+	if !ok || serverID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid server identity"})
+		return
+	}
+
+	if err := h.metrics.StoreMetrics(c, rand.Text(), serverID, m.CPU.Usage, m.Memory.Usage, m.Disk.Usage, m.Timestamp); err != nil {
 
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

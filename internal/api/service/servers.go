@@ -40,5 +40,5 @@ func (s *ServersService) GetAll(ctx context.Context) (*[]repository.Server, erro
 func GenerateToken()(string) {
 	prefix := "idx-"
 	id := rand.Text()
-	return prefix+id[:8]
+	return prefix+id
 } 
