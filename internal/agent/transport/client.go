@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/asim9115/incidentix/internal/agent/application/logs"
 	"github.com/asim9115/incidentix/internal/agent/collector"
 )
 
@@ -39,6 +40,23 @@ func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) err
 		return fmt.Errorf("failed sending metrics: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusAccepted {
+    	return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (c *Client) SendLogs(ctx context.Context, logs logs.NormalizedLog) error {
+	data, err := json.Marshal(logs)
+	if err != nil {
+		return fmt.Errorf("failed converting to json : %v", err)
+	}
+
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/agents/metrics", data)
+	if err != nil {
+		return fmt.Errorf("failed sending logs: %w", err)
+	}
 
 	if resp.StatusCode != http.StatusAccepted {
     	return fmt.Errorf("unexpected status: %d", resp.StatusCode)
