@@ -17,6 +17,11 @@ type MetricsWindow struct {
 	maxSize int
 }
 
+type LogsWindow struct {
+	
+	maxSize int
+}
+
 func NewMetricWindow(maxSize int) *MetricsWindow {
 	return &MetricsWindow{
 		Metrics: make([]collector.Metrics, 0, maxSize),

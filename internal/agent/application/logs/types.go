@@ -34,3 +34,24 @@ type NormalizedLog struct {
 	Cursor      string            `json:"cursor"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
 }
+
+
+type LogEvent struct {
+    Timestamp time.Time `json:"timestamp"`
+
+    // Request information
+    ClientIP  string `json:"client_ip,omitempty"`
+    Method    string `json:"method,omitempty"`
+    Route     string `json:"route,omitempty"`
+    StatusCode int   `json:"status_code,omitempty"`
+
+    // Log information
+    Level   string `json:"level"`
+    Message string `json:"message,omitempty"`
+
+    // Correlation
+    RequestID string `json:"request_id,omitempty"`
+
+    // Application / source
+    Service string `json:"service"`
+}
