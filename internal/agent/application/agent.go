@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/asim9115/incidentix/internal/agent/application/logs"
 	"github.com/asim9115/incidentix/internal/agent/collector"
 	"github.com/asim9115/incidentix/internal/agent/detector"
 	"github.com/asim9115/incidentix/internal/agent/transport"
@@ -18,7 +19,7 @@ type MetricsWindow struct {
 }
 
 type LogsWindow struct {
-	
+	Logs    []logs.LogEvent
 	maxSize int
 }
 
@@ -36,7 +37,21 @@ func (m *MetricsWindow) Push(metric collector.Metrics) {
 	}
 }
 
-//Agent calls collector.collect
+func NewLogsWindow(maxSize int) *LogsWindow {
+	return &LogsWindow{
+		Logs:    make([]logs.LogEvent, 0, maxSize),
+		maxSize: maxSize,
+	}
+}
+
+func (l *LogsWindow) Push(entry logs.LogEvent) {
+	l.Logs = append(l.Logs, entry)
+	if len(l.Logs) > l.maxSize {
+		l.Logs = l.Logs[1:]
+	}
+}
+
+// Agent calls collector.collect
 type Agent struct {
 	collector collector.Collector
 	detector  detector.Detector
@@ -47,14 +62,14 @@ type Agent struct {
 func New(c collector.Collector, d detector.Detector, t *transport.Client) *Agent {
 	return &Agent{
 		collector: c,
-		detector: d,
+		detector:  d,
 		window:    NewMetricWindow(24),
 		transport: t,
 	}
 }
 
 func (a *Agent) Run(ctx context.Context) error {
-	ticker := time.NewTicker(2 *time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -73,7 +88,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			incidents := a.detector.EvaluateMetrics(a.window.Metrics)
 			for _, inc := range incidents {
-   				log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
+				log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
 
 			}
 		}
