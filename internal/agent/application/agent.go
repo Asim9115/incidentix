@@ -8,8 +8,14 @@ import (
 	"github.com/asim9115/incidentix/internal/agent/application/logs"
 	"github.com/asim9115/incidentix/internal/agent/collector"
 	"github.com/asim9115/incidentix/internal/agent/detector"
+	logdet "github.com/asim9115/incidentix/internal/agent/detector/logs"
 	"github.com/asim9115/incidentix/internal/agent/transport"
 )
+
+// logSource streams normalized journal entries. *logs.Collector implements it.
+type logSource interface {
+	Start(ctx context.Context) (<-chan logs.NormalizedLog, <-chan error)
+}
 
 // Metrics is a collection of the records in memory that contains cpu, ram and disk
 // maxSize contains the maximum size of the window
@@ -53,44 +59,150 @@ func (l *LogsWindow) Push(entry logs.LogEvent) {
 
 // Agent calls collector.collect
 type Agent struct {
-	collector collector.Collector
-	detector  detector.Detector
-	window    *MetricsWindow
-	transport *transport.Client
+	collector     collector.Collector
+	detector      detector.Detector
+	window        *MetricsWindow
+	transport     *transport.Client
+	logSource     logSource
+	logDetector   logdet.Detector
+	logsWindow    *LogsWindow
+	onLogIncident func(logdet.Incident)
+	openIncidents map[string]struct{}
 }
 
 func New(c collector.Collector, d detector.Detector, t *transport.Client) *Agent {
 	return &Agent{
-		collector: c,
-		detector:  d,
-		window:    NewMetricWindow(24),
-		transport: t,
+		collector:     c,
+		detector:      d,
+		window:        NewMetricWindow(24),
+		transport:     t,
+		openIncidents: make(map[string]struct{}),
 	}
+}
+
+// WithLogs attaches journal collection and log evaluation to the run loop.
+// windowSize is the number of recent log events kept for rule checks.
+func (a *Agent) WithLogs(source logSource, d logdet.Detector, windowSize int) *Agent {
+	if windowSize <= 0 {
+		windowSize = 100
+	}
+	a.logSource = source
+	a.logDetector = d
+	a.logsWindow = NewLogsWindow(windowSize)
+	return a
 }
 
 func (a *Agent) Run(ctx context.Context) error {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
+	var logCh <-chan logs.NormalizedLog
+	var logErrCh <-chan error
+	if a.logSource != nil {
+		logCh, logErrCh = a.logSource.Start(ctx)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			metrics, err := a.collector.Collect()
-			if err != nil {
+			a.collectMetrics(ctx)
+		case entry, ok := <-logCh:
+			if !ok {
+				logCh = nil
 				continue
+			}
+			a.collectLog(ctx, entry)
+		case err, ok := <-logErrCh:
+			if !ok {
+				logErrCh = nil
+				continue
+			}
+			if err != nil {
+				log.Printf("log collection failed: %v", err)
+			}
+		}
+	}
+}
 
-			}
-			a.window.Push(metrics)
-			if err := a.transport.SendMetrics(ctx, metrics); err != nil {
-				log.Printf("failed to send metrics : %v", err)
-			}
-			incidents := a.detector.EvaluateMetrics(a.window.Metrics)
-			for _, inc := range incidents {
-				log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
+func (a *Agent) collectMetrics(ctx context.Context) {
+	metrics, err := a.collector.Collect()
+	if err != nil {
+		return
+	}
+	a.window.Push(metrics)
+	if a.transport != nil {
+		if err := a.transport.SendMetrics(ctx, metrics); err != nil {
+			log.Printf("failed to send metrics : %v", err)
+		}
+	}
+	incidents := a.detector.EvaluateMetrics(a.window.Metrics)
+	active := make(map[string]struct{}, len(incidents))
+	for _, inc := range incidents {
+		kind := string(inc.Type)
+		active[kind] = struct{}{}
+		log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
+		a.postIncident(ctx, kind, inc.Severity, a.window.Metrics, nil)
+	}
+	a.closeMissing(active, []string{
+		string(detector.CPUHigh),
+		string(detector.MemoryPressure),
+		string(detector.DiskFull),
+	})
+}
 
-			}
+func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
+	if a.logsWindow == nil {
+		return
+	}
+	event := entry.Event()
+	a.logsWindow.Push(event)
+	if a.logDetector == nil {
+		return
+	}
+	incidents := a.logDetector.EvaluateLogs(a.logsWindow.Logs)
+	active := make(map[string]struct{}, len(incidents))
+	for _, inc := range incidents {
+		kind := string(inc.Type)
+		active[kind] = struct{}{}
+		log.Printf("[INCIDENT] type=%s severity=%s status=%d count=%d route=%s service=%s",
+			inc.Type, inc.Severity, inc.StatusCode, inc.Count, inc.Route, inc.Service)
+		a.postIncident(ctx, kind, inc.Severity, nil, a.logsWindow.Logs)
+		if a.onLogIncident != nil {
+			a.onLogIncident(inc)
+		}
+	}
+	a.closeMissing(active, []string{
+		string(logdet.ClientErrorBurst),
+		string(logdet.ServerErrorBurst),
+	})
+}
+
+func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics []collector.Metrics, entries []logs.LogEvent) {
+	if _, open := a.openIncidents[kind]; open {
+		return
+	}
+	a.openIncidents[kind] = struct{}{}
+	if a.transport == nil {
+		return
+	}
+	err := a.transport.SendIncident(ctx, transport.Incident{
+		Type:     kind,
+		Severity: severity,
+		Metrics:  metrics,
+		Logs:     entries,
+	})
+	if err != nil {
+		delete(a.openIncidents, kind)
+		log.Printf("failed to send incident: %v", err)
+	}
+}
+
+func (a *Agent) closeMissing(active map[string]struct{}, known []string) {
+	for _, kind := range known {
+		if _, ok := active[kind]; !ok {
+			delete(a.openIncidents, kind)
 		}
 	}
 }

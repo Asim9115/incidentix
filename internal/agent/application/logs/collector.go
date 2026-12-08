@@ -6,10 +6,10 @@ import (
 )
 
 type Collector struct {
-    config     Config
-    reader     *Reader
-    parser     *Parser
-    normalizer *Normalizer
+	config     Config
+	reader     *Reader
+	parser     *Parser
+	normalizer *Normalizer
 }
 
 func NewLogCollector(cfg Config, reader *Reader, parser *Parser, normalizer *Normalizer) (*Collector, error) {
@@ -37,51 +37,52 @@ func NewLogCollector(cfg Config, reader *Reader, parser *Parser, normalizer *Nor
 	}, nil
 }
 
-func (c *Collector)Start(ctx context.Context) (<-chan NormalizedLog, <-chan error) {
-    logCh := make(chan NormalizedLog, c.config.BufferSize)
-    errCh := make(chan error, 1)
+func (c *Collector) Start(ctx context.Context) (<-chan NormalizedLog, <-chan error) {
+	logCh := make(chan NormalizedLog, c.config.BufferSize)
+	errCh := make(chan error, 1)
 
-    go func() {
-        defer close(logCh)
-        defer close(errCh)
-    
-        dataCh, readerErrCh := c.reader.Stream(ctx)
+	go func() {
+		defer close(logCh)
+		defer close(errCh)
 
-        for {
-            select {
-            case data, ok := <-dataCh:
-                if !ok {
-                    return 
-                }
-                rawLog, err := c.parser.Parse(data)
-                if err != nil {
-                    continue
-                }
+		dataCh, readerErrCh := c.reader.Stream(ctx)
 
-                normalized, err := c.normalizer.Normalize(rawLog, c.config)
-                if err != nil {
-                    continue
-                }
+		for {
+			select {
+			case data, ok := <-dataCh:
+				if !ok {
+					return
+				}
+				rawLog, err := c.parser.Parse(data)
+				if err != nil {
+					continue
+				}
 
-                select {
-                case logCh <- normalized:
-                case <- ctx.Done():
-                    return 
-                }
+				normalized, err := c.normalizer.Normalize(rawLog, c.config)
+				if err != nil {
+					continue
+				}
+				normalized = applyMessage(normalized)
 
-            case err, ok := <-readerErrCh:
-                if !ok {
-                    return 
-                }
-                if err != nil {
-                    errCh <- err
-                    return 
-                }
-            case <-ctx.Done():
-                return 
-            }
-        }
-    }()
+				select {
+				case logCh <- normalized:
+				case <-ctx.Done():
+					return
+				}
 
-    return logCh, errCh
+			case err, ok := <-readerErrCh:
+				if !ok {
+					return
+				}
+				if err != nil {
+					errCh <- err
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	return logCh, errCh
 }

@@ -14,10 +14,9 @@ import (
 
 type Client struct {
 	httpClient *http.Client
-	baseUrl string
-	authtoken string
+	baseUrl    string
+	authtoken  string
 }
-
 
 func New(baseUrl string, authToken string) *Client {
 	return &Client{
@@ -42,9 +41,36 @@ func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) err
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
-    	return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 	return nil
+}
+
+type Incident struct {
+	Type     string              `json:"type"`
+	Severity string              `json:"severity"`
+	Metrics  []collector.Metrics `json:"metrics,omitempty"`
+	Logs     []logs.LogEvent     `json:"logs,omitempty"`
+}
+
+func (c *Client) SendIncident(ctx context.Context, incident Incident) error {
+	data, err := json.Marshal(incident)
+	if err != nil {
+		return fmt.Errorf("failed converting to json : %v", err)
+	}
+
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/incidents", data)
+	if err != nil {
+		return fmt.Errorf("failed sending incident: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusCreated, http.StatusAccepted:
+		return nil
+	default:
+		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
 }
 
 func (c *Client) SendLogs(ctx context.Context, logs logs.NormalizedLog) error {
@@ -59,12 +85,12 @@ func (c *Client) SendLogs(ctx context.Context, logs logs.NormalizedLog) error {
 	}
 
 	if resp.StatusCode != http.StatusAccepted {
-    	return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 	return nil
 }
 
-func (c *Client)doRequest(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(
 		ctx,
 		method,
@@ -72,7 +98,7 @@ func (c *Client)doRequest(ctx context.Context, method, path string, body []byte)
 		bytes.NewReader(body),
 	)
 
-	if err != nil{
+	if err != nil {
 		return nil, err
 	}
 

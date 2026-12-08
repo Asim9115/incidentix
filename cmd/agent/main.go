@@ -9,12 +9,13 @@ import (
 	"syscall"
 
 	"github.com/asim9115/incidentix/internal/agent/application"
+	"github.com/asim9115/incidentix/internal/agent/application/logs"
 	"github.com/asim9115/incidentix/internal/agent/collector"
 	"github.com/asim9115/incidentix/internal/agent/detector"
+	logdet "github.com/asim9115/incidentix/internal/agent/detector/logs"
 	"github.com/asim9115/incidentix/internal/agent/transport"
 	"github.com/joho/godotenv"
 )
-
 
 func main() {
 
@@ -25,13 +26,24 @@ func main() {
 
 	c := collector.NewSystemCollector()
 	threshold := detector.MetricsThreshold{
-		CpuMax: 50,
+		CpuMax:    50,
 		MemoryMax: 90,
-		DiskMax: 90,
+		DiskMax:   90,
 	}
 	t := transport.New(config.ServerUrl, config.AuthToken)
 	d := detector.New(threshold)
 	agent := application.New(c, d, t)
+	if source, err := newLogCollector(config); err != nil {
+		log.Fatalf("failed to start log collection: %v", err)
+	} else if source != nil {
+		agent.WithLogs(source, logdet.New(logdet.Threshold{
+			ClientErrorMax: 5,
+			ServerErrorMax: 3,
+		}), 100)
+		log.Printf("log collection enabled (identifier=%q unit=%q)", config.LogIdentifier, config.LogUnit)
+	} else {
+		log.Printf("log collection disabled: set LOG_IDENTIFIER or LOG_UNIT")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -44,12 +56,16 @@ func main() {
 }
 
 type Config struct {
-	AuthToken string
-	ServerUrl string
+	AuthToken      string
+	ServerUrl      string
+	LogIdentifier  string
+	LogUnit        string
+	LogEnvironment string
 }
+
 func getEnv() (*Config, error) {
 	if err := godotenv.Load("./../../agent.env"); err != nil {
-		return  nil, err
+		return nil, err
 	}
 
 	token := os.Getenv("AUTH_TOKEN")
@@ -62,7 +78,24 @@ func getEnv() (*Config, error) {
 	}
 
 	return &Config{
-		AuthToken: token,
-		ServerUrl: url,
+		AuthToken:      token,
+		ServerUrl:      url,
+		LogIdentifier:  os.Getenv("LOG_IDENTIFIER"),
+		LogUnit:        os.Getenv("LOG_UNIT"),
+		LogEnvironment: os.Getenv("LOG_ENVIRONMENT"),
 	}, nil
+}
+
+func newLogCollector(config *Config) (*logs.Collector, error) {
+	if config.LogIdentifier == "" && config.LogUnit == "" {
+		return nil, nil
+	}
+
+	cfg := logs.Config{
+		Identifier:  config.LogIdentifier,
+		UnitName:    config.LogUnit,
+		Environment: config.LogEnvironment,
+		BufferSize:  100,
+	}
+	return logs.NewLogCollector(cfg, logs.NewReader(cfg), logs.NewParser(), logs.NewNormalizer())
 }
