@@ -33,3 +33,5 @@ go.work.sum
 # .vscode/
 incidentix.md
 agent.env
+LOG_ARCHITECTURE.md
+.incidentix.cursor

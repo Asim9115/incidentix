@@ -61,6 +61,7 @@ type Config struct {
 	LogIdentifier  string
 	LogUnit        string
 	LogEnvironment string
+	LogCursorPath  string
 }
 
 func getEnv() (*Config, error) {
@@ -83,6 +84,7 @@ func getEnv() (*Config, error) {
 		LogIdentifier:  os.Getenv("LOG_IDENTIFIER"),
 		LogUnit:        os.Getenv("LOG_UNIT"),
 		LogEnvironment: os.Getenv("LOG_ENVIRONMENT"),
+		LogCursorPath:  os.Getenv("LOG_CURSOR_PATH"),
 	}, nil
 }
 
@@ -91,11 +93,34 @@ func newLogCollector(config *Config) (*logs.Collector, error) {
 		return nil, nil
 	}
 
+	source := config.LogIdentifier
+	if source == "" {
+		source = config.LogUnit
+	}
+	path := config.LogCursorPath
+	if path == "" {
+		path = ".incidentix.cursor"
+	}
+	cursor, err := logs.OpenCursor(path, source)
+	if err != nil {
+		return nil, err
+	}
+	after, err := cursor.Load()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := logs.Config{
 		Identifier:  config.LogIdentifier,
 		UnitName:    config.LogUnit,
 		Environment: config.LogEnvironment,
 		BufferSize:  100,
+		AfterCursor: after,
 	}
-	return logs.NewLogCollector(cfg, logs.NewReader(cfg), logs.NewParser(), logs.NewNormalizer())
+	collector, err := logs.NewLogCollector(cfg, logs.NewReader(cfg), logs.NewParser(), logs.NewNormalizer())
+	if err != nil {
+		return nil, err
+	}
+	collector.UseCursor(cursor)
+	return collector, nil
 }
