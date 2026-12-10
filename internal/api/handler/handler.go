@@ -7,13 +7,13 @@ import (
 type Handler struct {
 	metrics *service.MetricsService
 	servers *service.ServersService
+	events  *service.EventsService
 }
 
-
-func New( metrics *service.MetricsService, servers *service.ServersService) *Handler{
+func New(metrics *service.MetricsService, servers *service.ServersService, events *service.EventsService) *Handler {
 	return &Handler{
-
 		metrics: metrics,
 		servers: servers,
+		events:  events,
 	}
 }
