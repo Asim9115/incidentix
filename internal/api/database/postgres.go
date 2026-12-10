@@ -2,25 +2,29 @@ package database
 
 import (
 	"context"
+	"embed"
 
-_ "github.com/golang-migrate/migrate/v4/database/postgres"
-_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/postgres"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type DataBase struct{
-	url string
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+type DataBase struct {
+	url  string
 	Pool *pgxpool.Pool
 }
 
-func New(url string) *DataBase{
+func New(url string) *DataBase {
 	return &DataBase{
 		url: url,
 	}
 }
 
-func (d *DataBase)Connect(ctx context.Context) (error) {
+func (d *DataBase) Connect(ctx context.Context) error {
 	pool, err := pgxpool.New(ctx, d.url)
 	if err != nil {
 		return err
@@ -42,8 +46,12 @@ func (d *DataBase) Close() {
 	}
 }
 
-func (d *DataBase)RunMigrations() error {
-	m, err := migrate.New("file://../../internal/api/database/migrations", d.url)
+func (d *DataBase) RunMigrations() error {
+	source, err := iofs.New(migrationFiles, "migrations")
+	if err != nil {
+		return err
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", source, d.url)
 	if err != nil {
 		return err
 	}
