@@ -161,6 +161,7 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 	if a.logDetector == nil {
 		return
 	}
+	a.transport.SendLogs(ctx, entry)
 	incidents := a.logDetector.EvaluateLogs(a.logsWindow.Logs)
 	active := make(map[string]struct{}, len(incidents))
 	for _, inc := range incidents {
