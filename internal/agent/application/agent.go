@@ -15,6 +15,7 @@ import (
 // logSource streams normalized journal entries. *logs.Collector implements it.
 type logSource interface {
 	Start(ctx context.Context) (<-chan logs.NormalizedLog, <-chan error)
+	SaveCursor(cursor string) error
 }
 
 // Metrics is a collection of the records in memory that contains cpu, ram and disk
@@ -158,10 +159,16 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 	}
 	event := entry.Event()
 	a.logsWindow.Push(event)
+	if a.transport != nil {
+		if err := a.transport.SendLogs(ctx, entry); err != nil {
+			log.Printf("failed to send log: %v", err)
+		} else if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
+			log.Printf("failed to save log cursor: %v", err)
+		}
+	}
 	if a.logDetector == nil {
 		return
 	}
-	a.transport.SendLogs(ctx, entry)
 	incidents := a.logDetector.EvaluateLogs(a.logsWindow.Logs)
 	active := make(map[string]struct{}, len(incidents))
 	for _, inc := range incidents {

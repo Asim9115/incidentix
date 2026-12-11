@@ -3,7 +3,6 @@ package logs
 import (
 	"context"
 	"fmt"
-	"log"
 )
 
 type Collector struct {
@@ -39,9 +38,17 @@ func NewLogCollector(cfg Config, reader *Reader, parser *Parser, normalizer *Nor
 	}, nil
 }
 
-// UseCursor stores the journal position after each entry is delivered.
+// UseCursor configures the cursor store for this collector.
 func (c *Collector) UseCursor(cursor *Cursor) {
 	c.cursor = cursor
+}
+
+// SaveCursor saves the journal cursor after the entry is handled.
+func (c *Collector) SaveCursor(cursor string) error {
+	if c.cursor == nil || cursor == "" {
+		return nil
+	}
+	return c.cursor.Save(cursor)
 }
 
 func (c *Collector) Start(ctx context.Context) (<-chan NormalizedLog, <-chan error) {
@@ -73,7 +80,6 @@ func (c *Collector) Start(ctx context.Context) (<-chan NormalizedLog, <-chan err
 
 				select {
 				case logCh <- normalized:
-					c.saveCursor(normalized.Cursor)
 				case <-ctx.Done():
 					return
 				}
@@ -93,13 +99,4 @@ func (c *Collector) Start(ctx context.Context) (<-chan NormalizedLog, <-chan err
 	}()
 
 	return logCh, errCh
-}
-
-func (c *Collector) saveCursor(cursor string) {
-	if c.cursor == nil || cursor == "" {
-		return
-	}
-	if err := c.cursor.Save(cursor); err != nil {
-		log.Printf("failed to save log cursor: %v", err)
-	}
 }

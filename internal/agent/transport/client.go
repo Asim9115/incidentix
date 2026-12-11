@@ -79,10 +79,11 @@ func (c *Client) SendLogs(ctx context.Context, logs logs.NormalizedLog) error {
 		return fmt.Errorf("failed converting to json : %v", err)
 	}
 
-	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/agents/metrics", data)
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/agents/logs", data)
 	if err != nil {
 		return fmt.Errorf("failed sending logs: %w", err)
 	}
+	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
