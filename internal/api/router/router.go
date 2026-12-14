@@ -27,10 +27,12 @@ func New(db *database.DataBase) *gin.Engine {
 		agent.POST("/v1/agents/metrics", h.HandleHeartBeats)
 		agent.POST("/v1/agents/logs", h.HandleLogs)
 		agent.POST("/v1/incidents", h.HandleIncidents)
+		agent.POST("/v1/incidents/resolve", h.ResolveIncident)
 	}
 	r.GET("/v1/agents/metrics/all", h.DisplayAll)
 	r.GET("/v1/agents/logs/all", h.DisplayAllLogs)
 	r.GET("/v1/incidents/all", h.DisplayAllIncidents)
+	r.POST("/v1/incidents/:id/resolve", h.ResolveIncidentByID)
 
 	r.POST("/v1/agents/server", h.RegisterServer)
 	r.GET("/v1/agents/server/all", h.GetAllServers)

@@ -1,8 +1,9 @@
 DROP INDEX IF EXISTS idx_incidents_active_fingerprint;
 
 ALTER TABLE IF EXISTS incidents
-DROP COLUMN IF NOT EXISTS status,
-DROP COLUMN IF NOT EXISTS fingerprint,
-DROP COLUMN IF NOT EXISTS detected_at,
-DROP COLUMN IF NOT EXISTS last_seen_at,
-DROP COLUMN IF NOT EXISTS resolved_at;
+DROP CONSTRAINT IF EXISTS check_incidents_status,
+DROP COLUMN IF EXISTS status,
+DROP COLUMN IF EXISTS fingerprint,
+DROP COLUMN IF EXISTS detected_at,
+DROP COLUMN IF EXISTS last_seen_at,
+DROP COLUMN IF EXISTS resolved_at;

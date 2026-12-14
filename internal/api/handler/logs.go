@@ -27,10 +27,16 @@ type LogEntry struct {
 }
 
 type Incident struct {
-	Type     string          `json:"type"`
-	Severity string          `json:"severity"`
-	Metrics  json.RawMessage `json:"metrics,omitempty"`
-	Logs     json.RawMessage `json:"logs,omitempty"`
+	Type        string          `json:"type"`
+	Severity    string          `json:"severity"`
+	Fingerprint string          `json:"fingerprint,omitempty"`
+	DetectedAt  time.Time       `json:"detected_at,omitempty"`
+	Metrics     json.RawMessage `json:"metrics,omitempty"`
+	Logs        json.RawMessage `json:"logs,omitempty"`
+}
+
+type ResolveIncidentRequest struct {
+	Fingerprint string `json:"fingerprint"`
 }
 
 func (h *Handler) HandleLogs(c *gin.Context) {
@@ -103,9 +109,48 @@ func (h *Handler) HandleIncidents(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.events.StoreIncident(c, serverID, incident.Type, incident.Severity, data); err != nil {
+	res, err := h.events.StoreIncident(c, serverID, incident.Type, incident.Severity, incident.Fingerprint, incident.DetectedAt, data)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+	c.JSON(http.StatusAccepted, gin.H{
+		"id":           res.ID,
+		"status":       res.Status,
+		"deduplicated": !res.Created,
+	})
+}
+
+func (h *Handler) ResolveIncident(c *gin.Context) {
+	var req ResolveIncidentRequest
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.Fingerprint == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fingerprint is required"})
+		return
+	}
+
+	serverValue, ok := c.Get(middleware.ServerID)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
+		return
+	}
+	serverID, ok := serverValue.(string)
+	if !ok || serverID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid server identity"})
+		return
+	}
+
+	resolved, err := h.events.ResolveIncidentByFingerprint(c, serverID, req.Fingerprint)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if !resolved {
+		c.JSON(http.StatusNotFound, gin.H{"status": "not_found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "solved"})
 }

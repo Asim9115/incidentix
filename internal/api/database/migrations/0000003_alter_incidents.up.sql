@@ -7,8 +7,8 @@ ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
 
 ALTER TABLE IF EXISTS incidents
 DROP CONSTRAINT IF EXISTS check_incidents_status,
-ADD CONSTRAINT check_incidents_status CHECK (status IN ('open', 'resolved', 'investigating', 'reported'));
+ADD CONSTRAINT check_incidents_status CHECK (status IN ('open', 'solved', 'investigating', 'reported'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_active_fingerprint
 ON incidents (server_id, fingerprint)
-WHERE status <> 'resolved' AND fingerprint IS NOT NULL AND fingerprint <> '';
+WHERE status <> 'solved' AND fingerprint IS NOT NULL AND fingerprint <> '';
