@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -77,5 +78,46 @@ func TestSendIncident(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
+	}
+}
+
+func TestResolveIncident(t *testing.T) {
+	authToken := "test-secret-token"
+	status := http.StatusOK
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/incidents/resolve" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer "+authToken {
+			t.Errorf("expected authorization bearer token, got %q", got)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body["fingerprint"] != "CPUHigh" {
+			t.Errorf("fingerprint = %q, want CPUHigh", body["fingerprint"])
+		}
+		w.WriteHeader(status)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, authToken)
+	if err := client.ResolveIncident(context.Background(), "CPUHigh"); err != nil {
+		t.Fatalf("200 OK unexpected error: %v", err)
+	}
+
+	status = http.StatusNotFound
+	if err := client.ResolveIncident(context.Background(), "CPUHigh"); err != nil {
+		t.Fatalf("404 NotFound unexpected error: %v", err)
+	}
+
+	status = http.StatusInternalServerError
+	if err := client.ResolveIncident(context.Background(), "CPUHigh"); err == nil {
+		t.Fatal("expected error for 500 status, got nil")
 	}
 }

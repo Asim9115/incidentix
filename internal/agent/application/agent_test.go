@@ -24,10 +24,11 @@ func (stubCollector) Collect() (collector.Metrics, error) {
 }
 
 type stubLogSource struct {
-	events []logs.NormalizedLog
+	events  []logs.NormalizedLog
+	cursors []string
 }
 
-func (s stubLogSource) Start(ctx context.Context) (<-chan logs.NormalizedLog, <-chan error) {
+func (s *stubLogSource) Start(ctx context.Context) (<-chan logs.NormalizedLog, <-chan error) {
 	ch := make(chan logs.NormalizedLog)
 	errCh := make(chan error)
 	go func() {
@@ -42,6 +43,11 @@ func (s stubLogSource) Start(ctx context.Context) (<-chan logs.NormalizedLog, <-
 		}
 	}()
 	return ch, errCh
+}
+
+func (s *stubLogSource) SaveCursor(cursor string) error {
+	s.cursors = append(s.cursors, cursor)
+	return nil
 }
 
 func TestRunCollectsAndEvaluatesLogs(t *testing.T) {
@@ -63,7 +69,7 @@ func TestRunCollectsAndEvaluatesLogs(t *testing.T) {
 		MemoryMax: 99,
 		DiskMax:   99,
 	}), nil)
-	agent.WithLogs(stubLogSource{events: events}, logdet.New(logdet.Threshold{
+	agent.WithLogs(&stubLogSource{events: events}, logdet.New(logdet.Threshold{
 		ClientErrorMax: 10,
 		ServerErrorMax: 3,
 	}), 20)
@@ -153,6 +159,114 @@ func TestCollectMetricsPostsIncidentOnce(t *testing.T) {
 	defer mu.Unlock()
 	if len(posts) != 1 || posts[0] != string(detector.CPUHigh) {
 		t.Fatalf("incident posts = %v, want one CPUHigh", posts)
+	}
+}
+
+func TestCollectLogSavesCursorOnlyAfterSendSuccess(t *testing.T) {
+	fail := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/agents/logs" && fail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	source := &stubLogSource{}
+	agent := New(stubCollector{}, detector.New(detector.MetricsThreshold{
+		CpuMax: 99, MemoryMax: 99, DiskMax: 99,
+	}), transport.New(server.URL, "token"))
+	agent.WithLogs(source, logdet.New(logdet.Threshold{
+		ClientErrorMax: 10,
+		ServerErrorMax: 10,
+	}), 20)
+
+	entry := logs.NormalizedLog{
+		Timestamp: time.Now().UTC(),
+		Service:   "auth",
+		Severity:  "error",
+		Message:   "database timeout",
+		Cursor:    "cursor-42",
+	}
+
+	agent.collectLog(context.Background(), entry)
+	if len(source.cursors) != 0 {
+		t.Fatalf("cursor saved on failed send: %v", source.cursors)
+	}
+
+	fail = false
+	agent.collectLog(context.Background(), entry)
+	if len(source.cursors) != 1 || source.cursors[0] != "cursor-42" {
+		t.Fatalf("saved cursors = %v, want [cursor-42]", source.cursors)
+	}
+}
+
+type switchCPU struct {
+	usage float64
+}
+
+func (s *switchCPU) Collect() (collector.Metrics, error) {
+	return collector.Metrics{
+		CPU:       collector.CPU{Usage: s.usage},
+		Timestamp: time.Now(),
+	}, nil
+}
+
+func TestCollectMetricsResolvesWhenRecovered(t *testing.T) {
+	var mu sync.Mutex
+	var postedFingerprints []string
+	var resolvedFingerprints []string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/incidents":
+			var body struct {
+				Fingerprint string    `json:"fingerprint"`
+				DetectedAt  time.Time `json:"detected_at"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.DetectedAt.IsZero() {
+				t.Error("expected non-zero detected_at")
+			}
+			postedFingerprints = append(postedFingerprints, body.Fingerprint)
+			w.WriteHeader(http.StatusAccepted)
+		case "/v1/incidents/resolve":
+			var body struct {
+				Fingerprint string `json:"fingerprint"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			resolvedFingerprints = append(resolvedFingerprints, body.Fingerprint)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer server.Close()
+
+	cpu := &switchCPU{usage: 95}
+	agent := New(cpu, detector.New(detector.MetricsThreshold{
+		CpuMax: 50, MemoryMax: 99, DiskMax: 99,
+	}), transport.New(server.URL, "token"))
+
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		agent.collectMetrics(ctx)
+	}
+
+	cpu.usage = 10
+	agent.collectMetrics(ctx)
+	agent.collectMetrics(ctx)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(postedFingerprints) != 1 || postedFingerprints[0] != string(detector.CPUHigh) {
+		t.Fatalf("posted fingerprints = %v, want [CPUHigh]", postedFingerprints)
+	}
+	if len(resolvedFingerprints) != 1 || resolvedFingerprints[0] != string(detector.CPUHigh) {
+		t.Fatalf("resolved fingerprints = %v, want [CPUHigh]", resolvedFingerprints)
 	}
 }
 

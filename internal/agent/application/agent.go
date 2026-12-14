@@ -146,7 +146,7 @@ func (a *Agent) collectMetrics(ctx context.Context) {
 		log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
 		a.postIncident(ctx, kind, inc.Severity, a.window.Metrics, nil)
 	}
-	a.closeMissing(active, []string{
+	a.closeMissing(ctx, active, []string{
 		string(detector.CPUHigh),
 		string(detector.MemoryPressure),
 		string(detector.DiskFull),
@@ -181,7 +181,7 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 			a.onLogIncident(inc)
 		}
 	}
-	a.closeMissing(active, []string{
+	a.closeMissing(ctx, active, []string{
 		string(logdet.ClientErrorBurst),
 		string(logdet.ServerErrorBurst),
 	})
@@ -198,6 +198,8 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 	err := a.transport.SendIncident(ctx, transport.Incident{
 		Type:     kind,
 		Severity: severity,
+		Fingerprint: generateFingerPrint(kind),
+		DetectedAt: time.Now(),
 		Metrics:  metrics,
 		Logs:     entries,
 	})
@@ -207,10 +209,24 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 	}
 }
 
-func (a *Agent) closeMissing(active map[string]struct{}, known []string) {
+func (a *Agent) closeMissing(ctx context.Context, active map[string]struct{}, known []string) {
 	for _, kind := range known {
-		if _, ok := active[kind]; !ok {
-			delete(a.openIncidents, kind)
+		if _, ok := active[kind]; ok {
+			continue
 		}
+		if _, wasOpen := a.openIncidents[kind]; !wasOpen {
+			continue
+		}
+		if a.transport != nil {
+			if err := a.transport.ResolveIncident(ctx, kind); err != nil {
+				log.Printf("failed to resolve incident %s: %v", kind, err)
+				continue // retry on next tick if API call failed
+			}
+		}
+		delete(a.openIncidents, kind)
 	}
+}
+
+func generateFingerPrint(s string) string {
+	return s
 }

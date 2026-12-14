@@ -47,10 +47,12 @@ func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) err
 }
 
 type Incident struct {
-	Type     string              `json:"type"`
-	Severity string              `json:"severity"`
-	Metrics  []collector.Metrics `json:"metrics,omitempty"`
-	Logs     []logs.LogEvent     `json:"logs,omitempty"`
+	Type        string              `json:"type"`
+	Severity    string              `json:"severity"`
+	Fingerprint string              `json:"fingerprint,omitempty"`
+	DetectedAt  time.Time           `json:"detected_at,omitempty"`
+	Metrics     []collector.Metrics `json:"metrics,omitempty"`
+	Logs        []logs.LogEvent     `json:"logs,omitempty"`
 }
 
 func (c *Client) SendIncident(ctx context.Context, incident Incident) error {
@@ -90,6 +92,26 @@ func (c *Client) SendLogs(ctx context.Context, logs logs.NormalizedLog) error {
 	}
 	return nil
 }
+
+func (c *Client) ResolveIncident(ctx context.Context, fingerprint string) error {
+	data, err := json.Marshal(map[string]string{"fingerprint": fingerprint})
+	if err != nil {
+		return fmt.Errorf("failed converting resolve request to json: %w", err)
+	}
+
+	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/incidents/resolve", data)
+	if err != nil {
+		return fmt.Errorf("failed resolving incident: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusAccepted, http.StatusNotFound:
+		return nil
+	default:
+		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
+	}
 
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(
