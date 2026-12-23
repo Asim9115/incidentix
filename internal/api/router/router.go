@@ -18,6 +18,7 @@ func New(db *database.DataBase) *gin.Engine {
 	servers := service.NewServersService(srepo)
 	ereRepo := repository.NewEventsRepo(db)
 	events := service.NewEventsService(ereRepo)
+	adminRepo := repository.NewAdminRepo(db)
 
 	h := handler.New(metrics, servers, events)
 
@@ -29,12 +30,17 @@ func New(db *database.DataBase) *gin.Engine {
 		agent.POST("/v1/incidents", h.HandleIncidents)
 		agent.POST("/v1/incidents/resolve", h.ResolveIncident)
 	}
-	r.GET("/v1/agents/metrics/all", h.DisplayAll)
-	r.GET("/v1/agents/logs/all", h.DisplayAllLogs)
-	r.GET("/v1/incidents/all", h.DisplayAllIncidents)
-	r.POST("/v1/incidents/:id/resolve", h.ResolveIncidentByID)
 
-	r.POST("/v1/agents/server", h.RegisterServer)
-	r.GET("/v1/agents/server/all", h.GetAllServers)
+	admin := r.Group("/")
+	admin.Use(middleware.AdminMiddleware(adminRepo))
+	{
+		admin.GET("/v1/agents/metrics/all", h.DisplayAll)
+		admin.GET("/v1/agents/logs/all", h.DisplayAllLogs)
+		admin.GET("/v1/incidents/all", h.DisplayAllIncidents)
+		admin.POST("/v1/incidents/:id/resolve", h.ResolveIncidentByID)
+		admin.POST("/v1/agents/server", h.RegisterServer)
+		admin.GET("/v1/agents/server/all", h.GetAllServers)
+	}
+
 	return r
 }

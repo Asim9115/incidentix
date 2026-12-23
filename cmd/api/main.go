@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -9,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -56,7 +56,7 @@ func run() error {
 
 	// HTTP server
 	server := &http.Server{
-		Addr:         ":8080",
+		Addr:         ":"+strconv.Itoa(cfg.PORT),
 		Handler:      r,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -66,7 +66,7 @@ func run() error {
 	serverErr := make(chan error, 1)
 
 	go func() {
-		log.Println("server listening on :8080")
+		log.Printf("server listening on :%v", cfg.PORT)
 
 		if err := server.ListenAndServe(); err != nil &&
 			!errors.Is(err, http.ErrServerClosed) {
