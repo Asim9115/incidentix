@@ -12,14 +12,18 @@ import (
 	"github.com/asim9115/incidentix/internal/agent/transport"
 )
 
+const (
+	defaultScrapeInterval = 10 * time.Second
+	maxPendingLogs        = 500
+)
+
 // logSource streams normalized journal entries. *logs.Collector implements it.
 type logSource interface {
 	Start(ctx context.Context) (<-chan logs.NormalizedLog, <-chan error)
 	SaveCursor(cursor string) error
 }
 
-// Metrics is a collection of the records in memory that contains cpu, ram and disk
-// maxSize contains the maximum size of the window
+// MetricsWindow is a rolling in-memory window of recent metric samples.
 type MetricsWindow struct {
 	Metrics []collector.Metrics
 	maxSize int
@@ -58,27 +62,38 @@ func (l *LogsWindow) Push(entry logs.LogEvent) {
 	}
 }
 
-// Agent calls collector.collect
+// Agent runs metric collection, log collection, detection, and transport.
 type Agent struct {
-	collector     collector.Collector
-	detector      detector.Detector
-	window        *MetricsWindow
-	transport     *transport.Client
-	logSource     logSource
-	logDetector   logdet.Detector
-	logsWindow    *LogsWindow
-	onLogIncident func(logdet.Incident)
-	openIncidents map[string]struct{}
+	collector      collector.Collector
+	detector       detector.Detector
+	window         *MetricsWindow
+	transport      *transport.Client
+	scrapeInterval time.Duration
+	logSource      logSource
+	logDetector    logdet.Detector
+	logsWindow     *LogsWindow
+	pendingLogs    []logs.NormalizedLog
+	onLogIncident  func(logdet.Incident)
+	openIncidents  map[string]struct{}
 }
 
 func New(c collector.Collector, d detector.Detector, t *transport.Client) *Agent {
 	return &Agent{
-		collector:     c,
-		detector:      d,
-		window:        NewMetricWindow(24),
-		transport:     t,
-		openIncidents: make(map[string]struct{}),
+		collector:      c,
+		detector:       d,
+		window:         NewMetricWindow(24),
+		transport:      t,
+		scrapeInterval: defaultScrapeInterval,
+		openIncidents:  make(map[string]struct{}),
 	}
+}
+
+// WithScrapeInterval configures how often host metrics are sampled.
+func (a *Agent) WithScrapeInterval(d time.Duration) *Agent {
+	if d > 0 {
+		a.scrapeInterval = d
+	}
+	return a
 }
 
 // WithLogs attaches journal collection and log evaluation to the run loop.
@@ -94,7 +109,7 @@ func (a *Agent) WithLogs(source logSource, d logdet.Detector, windowSize int) *A
 }
 
 func (a *Agent) Run(ctx context.Context) error {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(a.scrapeInterval)
 	defer ticker.Stop()
 
 	var logCh <-chan logs.NormalizedLog
@@ -109,6 +124,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			a.collectMetrics(ctx)
+			a.flushPendingLogs(ctx)
 		case entry, ok := <-logCh:
 			if !ok {
 				logCh = nil
@@ -121,7 +137,7 @@ func (a *Agent) Run(ctx context.Context) error {
 				continue
 			}
 			if err != nil {
-				log.Printf("log collection failed: %v", err)
+				log.Printf("log collection error (will retry): %v", err)
 			}
 		}
 	}
@@ -130,12 +146,13 @@ func (a *Agent) Run(ctx context.Context) error {
 func (a *Agent) collectMetrics(ctx context.Context) {
 	metrics, err := a.collector.Collect()
 	if err != nil {
+		log.Printf("failed to collect metrics: %v", err)
 		return
 	}
 	a.window.Push(metrics)
 	if a.transport != nil {
 		if err := a.transport.SendMetrics(ctx, metrics); err != nil {
-			log.Printf("failed to send metrics : %v", err)
+			log.Printf("failed to send metrics: %v", err)
 		}
 	}
 	incidents := a.detector.EvaluateMetrics(a.window.Metrics)
@@ -160,11 +177,7 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 	event := entry.Event()
 	a.logsWindow.Push(event)
 	if a.transport != nil {
-		if err := a.transport.SendLogs(ctx, entry); err != nil {
-			log.Printf("failed to send log: %v", err)
-		} else if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
-			log.Printf("failed to save log cursor: %v", err)
-		}
+		a.sendLogContiguous(ctx, entry)
 	}
 	if a.logDetector == nil {
 		return
@@ -187,6 +200,52 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 	})
 }
 
+// sendLogContiguous only advances the saved cursor after earlier logs succeed,
+// so a failed entry N is never skipped by a later entry N+1.
+func (a *Agent) sendLogContiguous(ctx context.Context, entry logs.NormalizedLog) {
+	if len(a.pendingLogs) > 0 {
+		a.enqueuePendingLog(entry)
+		a.flushPendingLogs(ctx)
+		return
+	}
+	if err := a.transport.SendLogs(ctx, entry); err != nil {
+		log.Printf("failed to send log (queued for retry): %v", err)
+		a.enqueuePendingLog(entry)
+		return
+	}
+	if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
+		log.Printf("failed to save log cursor: %v", err)
+	}
+}
+
+func (a *Agent) enqueuePendingLog(entry logs.NormalizedLog) {
+	if len(a.pendingLogs) >= maxPendingLogs {
+		log.Printf("pending log buffer full (%d), dropping oldest entry", maxPendingLogs)
+		a.pendingLogs = a.pendingLogs[1:]
+	}
+	a.pendingLogs = append(a.pendingLogs, entry)
+}
+
+func (a *Agent) flushPendingLogs(ctx context.Context) {
+	if a.transport == nil || len(a.pendingLogs) == 0 {
+		return
+	}
+	sent := 0
+	for _, entry := range a.pendingLogs {
+		if err := a.transport.SendLogs(ctx, entry); err != nil {
+			log.Printf("failed to flush pending log: %v", err)
+			break
+		}
+		if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
+			log.Printf("failed to save log cursor: %v", err)
+		}
+		sent++
+	}
+	if sent > 0 {
+		a.pendingLogs = a.pendingLogs[sent:]
+	}
+}
+
 func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics []collector.Metrics, entries []logs.LogEvent) {
 	if _, open := a.openIncidents[kind]; open {
 		return
@@ -196,12 +255,12 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 		return
 	}
 	err := a.transport.SendIncident(ctx, transport.Incident{
-		Type:     kind,
-		Severity: severity,
+		Type:        kind,
+		Severity:    severity,
 		Fingerprint: generateFingerPrint(kind),
-		DetectedAt: time.Now(),
-		Metrics:  metrics,
-		Logs:     entries,
+		DetectedAt:  time.Now().UTC(),
+		Metrics:     metrics,
+		Logs:        entries,
 	})
 	if err != nil {
 		delete(a.openIncidents, kind)

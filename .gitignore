@@ -35,3 +35,5 @@ incidentix.md
 agent.env
 LOG_ARCHITECTURE.md
 .incidentix.cursor
+web/
+docs/

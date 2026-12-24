@@ -3,7 +3,16 @@ package logs
 import (
 	"context"
 	"fmt"
+	"time"
 )
+
+var restartBackoffs = []time.Duration{
+	1 * time.Second,
+	2 * time.Second,
+	5 * time.Second,
+	15 * time.Second,
+	30 * time.Second,
+}
 
 type Collector struct {
 	config     Config
@@ -59,44 +68,84 @@ func (c *Collector) Start(ctx context.Context) (<-chan NormalizedLog, <-chan err
 		defer close(logCh)
 		defer close(errCh)
 
-		dataCh, readerErrCh := c.reader.Stream(ctx)
-
+		attempts := 0
 		for {
-			select {
-			case data, ok := <-dataCh:
-				if !ok {
-					return
-				}
-				rawLog, err := c.parser.Parse(data)
-				if err != nil {
-					continue
-				}
-
-				normalized, err := c.normalizer.Normalize(rawLog, c.config)
-				if err != nil {
-					continue
-				}
-				normalized = applyMessage(normalized)
-
-				select {
-				case logCh <- normalized:
-				case <-ctx.Done():
-					return
-				}
-
-			case err, ok := <-readerErrCh:
-				if !ok {
-					return
-				}
-				if err != nil {
-					errCh <- err
-					return
-				}
-			case <-ctx.Done():
+			if ctx.Err() != nil {
 				return
+			}
+
+			// Refresh cursor before (re)starting journalctl so we resume after the last acked entry.
+			if c.cursor != nil {
+				if saved, err := c.cursor.Load(); err == nil && saved != "" {
+					c.reader.config.AfterCursor = saved
+				}
+			}
+
+			streamErr := c.streamOnce(ctx, logCh)
+			if ctx.Err() != nil {
+				return
+			}
+			if streamErr != nil {
+				select {
+				case errCh <- streamErr:
+				default:
+				}
+			}
+
+			delay := restartBackoffs[len(restartBackoffs)-1]
+			if attempts < len(restartBackoffs) {
+				delay = restartBackoffs[attempts]
+			}
+			attempts++
+
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
 			}
 		}
 	}()
 
 	return logCh, errCh
+}
+
+func (c *Collector) streamOnce(ctx context.Context, logCh chan<- NormalizedLog) error {
+	dataCh, readerErrCh := c.reader.Stream(ctx)
+
+	for {
+		select {
+		case data, ok := <-dataCh:
+			if !ok {
+				return nil
+			}
+			rawLog, err := c.parser.Parse(data)
+			if err != nil {
+				continue
+			}
+
+			normalized, err := c.normalizer.Normalize(rawLog, c.config)
+			if err != nil {
+				continue
+			}
+			normalized = applyMessage(normalized)
+
+			select {
+			case logCh <- normalized:
+			case <-ctx.Done():
+				return nil
+			}
+
+		case err, ok := <-readerErrCh:
+			if !ok {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }

@@ -8,13 +8,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/asim9115/incidentix/internal/api/config"
 	"github.com/asim9115/incidentix/internal/api/database"
+	"github.com/asim9115/incidentix/internal/api/repository"
 	"github.com/asim9115/incidentix/internal/api/router"
+	"github.com/asim9115/incidentix/internal/api/service"
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -38,9 +40,10 @@ func run() error {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
+	gin.SetMode(cfg.GIN_MODE)
+
 	// Database
 	db := database.New(cfg.POSTGRES_URL)
-
 	if err := db.Connect(ctx); err != nil {
 		return fmt.Errorf("failed to connect to database: %w", err)
 	}
@@ -51,12 +54,27 @@ func run() error {
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 
+	// Background jobs
+	mrepo := repository.NewMetricsRepo(db)
+	metricsSvc := service.NewMetricsService(mrepo)
+	srepo := repository.NewServerRepo(db)
+	serversSvc := service.NewServersService(srepo)
+	erepo := repository.NewEventsRepo(db)
+	eventsSvc := service.NewEventsService(erepo)
+
+	go service.RunHeartbeatMonitor(ctx, serversSvc, eventsSvc, cfg.HEARTBEAT_TIMEOUT, 30*time.Second)
+	go service.RunRetention(ctx, metricsSvc, eventsSvc, service.RetentionConfig{
+		MetricsDays:   cfg.RETENTION_METRICS_DAYS,
+		LogsDays:      cfg.RETENTION_LOGS_DAYS,
+		IncidentsDays: cfg.RETENTION_INCIDENTS_DAYS,
+	}, time.Hour)
+
 	// Router
-	r := router.New(db)
+	r := router.New(db, cfg)
 
 	// HTTP server
 	server := &http.Server{
-		Addr:         ":"+strconv.Itoa(cfg.PORT),
+		Addr:         cfg.LISTEN_ADDR,
 		Handler:      r,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -66,7 +84,7 @@ func run() error {
 	serverErr := make(chan error, 1)
 
 	go func() {
-		log.Printf("server listening on :%v", cfg.PORT)
+		log.Printf("server listening on %s (mode=%s)", cfg.LISTEN_ADDR, cfg.GIN_MODE)
 
 		if err := server.ListenAndServe(); err != nil &&
 			!errors.Is(err, http.ErrServerClosed) {

@@ -1,0 +1,21 @@
+DROP INDEX IF EXISTS idx_logs_ts;
+DROP INDEX IF EXISTS idx_metrics_ts;
+DROP INDEX IF EXISTS idx_logs_server_severity_ts;
+DROP INDEX IF EXISTS idx_incidents_status_server_ts;
+
+ALTER TABLE IF EXISTS admin
+ADD COLUMN IF NOT EXISTS token TEXT UNIQUE;
+
+DROP INDEX IF EXISTS idx_admin_token_hash;
+
+ALTER TABLE IF EXISTS admin
+DROP COLUMN IF EXISTS token_hash;
+
+ALTER TABLE IF EXISTS servers
+ADD COLUMN IF NOT EXISTS token TEXT UNIQUE DEFAULT '';
+
+DROP INDEX IF EXISTS idx_servers_token_hash;
+
+ALTER TABLE IF EXISTS servers
+DROP COLUMN IF EXISTS last_seen_at,
+DROP COLUMN IF EXISTS token_hash;

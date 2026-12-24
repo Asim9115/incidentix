@@ -16,9 +16,13 @@ func NewMetricsService(repo *repository.MetricsRepo) *MetricsService {
 }
 
 func (s *MetricsService) StoreMetrics(ctx context.Context, id, serverID string, cpu, ram, space float64, ts time.Time) error {
-	return s.repo.Insert(ctx, id, serverID , cpu, ram, space , ts)
+	return s.repo.Insert(ctx, id, serverID, cpu, ram, space, ts)
 }
 
-func (s *MetricsService) DisplayAll(ctx context.Context) (*[]repository.Metrics, error) {
-	return s.repo.DisplayAll(ctx)
+func (s *MetricsService) List(ctx context.Context, f repository.MetricsFilter) ([]repository.Metrics, error) {
+	return s.repo.List(ctx, f)
+}
+
+func (s *MetricsService) DeleteOlderThan(ctx context.Context, cutoff time.Time, batchSize int) (int64, error) {
+	return s.repo.DeleteOlderThan(ctx, cutoff, batchSize)
 }

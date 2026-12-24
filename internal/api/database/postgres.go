@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"embed"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
@@ -25,7 +26,17 @@ func New(url string) *DataBase {
 }
 
 func (d *DataBase) Connect(ctx context.Context) error {
-	pool, err := pgxpool.New(ctx, d.url)
+	cfg, err := pgxpool.ParseConfig(d.url)
+	if err != nil {
+		return err
+	}
+	cfg.MaxConns = 20
+	cfg.MinConns = 2
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -38,6 +49,10 @@ func (d *DataBase) Connect(ctx context.Context) error {
 	d.Pool = pool
 
 	return nil
+}
+
+func (d *DataBase) Ping(ctx context.Context) error {
+	return d.Pool.Ping(ctx)
 }
 
 func (d *DataBase) Close() {

@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"log"
 	"net/http"
 	"strings"
 
@@ -11,6 +13,10 @@ import (
 const ServerID = "server_id"
 const ServerToken = "server"
 
+type serverLookup interface {
+	GetServerByToken(ctx context.Context, token string) (*repository.Server, error)
+}
+
 func extractAPIKey(c *gin.Context) string {
 	parts := strings.Fields(c.GetHeader("Authorization"))
 	if len(parts) != 2 || parts[0] != "Bearer" {
@@ -19,7 +25,7 @@ func extractAPIKey(c *gin.Context) string {
 	return parts[1]
 }
 
-func ApiKeyAuth(repos *repository.ServerRepo) gin.HandlerFunc {
+func ApiKeyAuth(repos serverLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rawKey := extractAPIKey(c)
 		if rawKey == "" {
@@ -29,10 +35,11 @@ func ApiKeyAuth(repos *repository.ServerRepo) gin.HandlerFunc {
 			return
 		}
 
-		server, err := repos.GetServerByToken(c, rawKey)
+		server, err := repos.GetServerByToken(c.Request.Context(), rawKey)
 		if err != nil {
+			log.Printf("agent auth lookup failed: %v", err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
-				"error": "auth lookup failed",
+				"error": "internal server error",
 			})
 			return
 		}

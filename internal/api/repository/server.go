@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/asim9115/incidentix/internal/api/database"
 	"github.com/jackc/pgx/v5"
@@ -19,38 +20,36 @@ func NewServerRepo(db *database.DataBase) *ServerRepo {
 }
 
 type Server struct {
-	ID          string
-	Name        string
-	Token       string
-	TotalCPU    int
-	TotalMemory int
-	TotalSpace  int
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Token       string     `json:"-"`
+	TokenHash   string     `json:"-"`
+	TotalCPU    int        `json:"total_cpu"`
+	TotalMemory int        `json:"total_ram"`
+	TotalSpace  int        `json:"total_space"`
+	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	Online      bool       `json:"online"`
 }
 
 func (s *ServerRepo) AddServer(ctx context.Context, srv *Server) error {
-	_, err := s.db.Pool.Exec(ctx, `INSERT INTO servers (id, name, token, total_cpu, total_ram, total_space)
-	VALUES ($1, $2, $3, $4, $5, $6)`, srv.ID, srv.Name, srv.Token, srv.TotalCPU, srv.TotalMemory, srv.TotalSpace)
-	if err != nil {
-		return err
-	}
-	return nil
+	_, err := s.db.Pool.Exec(ctx, `INSERT INTO servers (id, name, token_hash, total_cpu, total_ram, total_space)
+	VALUES ($1, $2, $3, $4, $5, $6)`, srv.ID, srv.Name, srv.TokenHash, srv.TotalCPU, srv.TotalMemory, srv.TotalSpace)
+	return err
 }
 
 func (s *ServerRepo) GetServerByName(ctx context.Context, name string) (*Server, error) {
-	row := s.db.Pool.QueryRow(ctx, `SELECT id, name, token, total_cpu, total_ram, total_space from 
-					servers where name=$1`, name)
+	row := s.db.Pool.QueryRow(ctx, `SELECT id, name, total_cpu, total_ram, total_space, last_seen_at
+	FROM servers WHERE name = $1`, name)
 
 	var server Server
-
 	err := row.Scan(
 		&server.ID,
 		&server.Name,
-		&server.Token,
 		&server.TotalCPU,
 		&server.TotalMemory,
 		&server.TotalSpace,
+		&server.LastSeenAt,
 	)
-
 	if err != nil {
 		return nil, err
 	}
@@ -58,23 +57,21 @@ func (s *ServerRepo) GetServerByName(ctx context.Context, name string) (*Server,
 	return &server, nil
 }
 
-func (s *ServerRepo) GetAll(ctx context.Context) (*[]Server, error) {
-	rows, err := s.db.Pool.Query(ctx, `SELECT id, name, token, total_cpu, total_ram, total_space FROM servers`)
-
+func (s *ServerRepo) GetAll(ctx context.Context) ([]Server, error) {
+	rows, err := s.db.Pool.Query(ctx, `SELECT id, name, total_cpu, total_ram, total_space, last_seen_at FROM servers ORDER BY name ASC`)
 	if err != nil {
-		return nil ,err
+		return nil, err
 	}
 	defer rows.Close()
 
-	var servers []Server
+	servers := make([]Server, 0)
 	for rows.Next() {
 		var server Server
 		if err := rows.Scan(
-			&server.ID, &server.Name, &server.Token, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace,
+			&server.ID, &server.Name, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace, &server.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
-
 		servers = append(servers, server)
 	}
 
@@ -82,24 +79,51 @@ func (s *ServerRepo) GetAll(ctx context.Context) (*[]Server, error) {
 		return nil, err
 	}
 
-	return &servers, nil
+	return servers, nil
 }
 
 func (s *ServerRepo) GetServerByToken(ctx context.Context, token string) (*Server, error) {
-	row := s.db.Pool.QueryRow(ctx, `SELECT id, name, token, total_cpu, total_ram, total_space FROM servers
-						WHERE token=$1`, token)
-	var server Server
+	row := s.db.Pool.QueryRow(ctx, `SELECT id, name, total_cpu, total_ram, total_space, last_seen_at
+	FROM servers WHERE token_hash = $1`, HashToken(token))
 
-	err := row.Scan(&server.ID, &server.Name, &server.Token, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace)
-	
+	var server Server
+	err := row.Scan(&server.ID, &server.Name, &server.TotalCPU, &server.TotalMemory, &server.TotalSpace, &server.LastSeenAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-
 	if err != nil {
 		return nil, err
 	}
 
 	return &server, nil
+}
 
+func (s *ServerRepo) TouchLastSeen(ctx context.Context, serverID string) error {
+	_, err := s.db.Pool.Exec(ctx, `UPDATE servers SET last_seen_at = NOW() WHERE id = $1`, serverID)
+	return err
+}
+
+func (s *ServerRepo) ListStaleServers(ctx context.Context, cutoff time.Time) ([]Server, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT id, name, last_seen_at
+		FROM servers
+		WHERE last_seen_at IS NOT NULL AND last_seen_at < $1
+	`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var servers []Server
+	for rows.Next() {
+		var srv Server
+		if err := rows.Scan(&srv.ID, &srv.Name, &srv.LastSeenAt); err != nil {
+			return nil, err
+		}
+		servers = append(servers, srv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return servers, nil
 }

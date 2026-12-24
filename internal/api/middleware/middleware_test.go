@@ -1,0 +1,126 @@
+package middleware
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/asim9115/incidentix/internal/api/repository"
+	"github.com/gin-gonic/gin"
+)
+
+type stubAdminLookup struct {
+	admin *repository.Admin
+	err   error
+}
+
+func (s stubAdminLookup) GetByToken(_ context.Context, _ string) (*repository.Admin, error) {
+	return s.admin, s.err
+}
+
+type stubServerLookup struct {
+	server *repository.Server
+	err    error
+}
+
+func (s stubServerLookup) GetServerByToken(_ context.Context, _ string) (*repository.Server, error) {
+	return s.server, s.err
+}
+
+func TestAdminMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name       string
+		authHeader string
+		envKey     string
+		lookup     stubAdminLookup
+		wantStatus int
+		wantID     string
+	}{
+		{
+			name:       "missing header",
+			envKey:     "secret-key",
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name:       "env key match",
+			authHeader: "Bearer secret-key",
+			envKey:     "secret-key",
+			wantStatus: http.StatusOK,
+			wantID:     "env-admin",
+		},
+		{
+			name:       "db token match",
+			authHeader: "Bearer db-token",
+			lookup: stubAdminLookup{
+				admin: &repository.Admin{Id: "adm-1", UserName: "alice"},
+			},
+			wantStatus: http.StatusOK,
+			wantID:     "adm-1",
+		},
+		{
+			name:       "invalid token returns 401",
+			authHeader: "Bearer bad-token",
+			envKey:     "secret-key",
+			lookup:     stubAdminLookup{admin: nil},
+			wantStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			r.GET("/test", AdminMiddleware(tc.lookup, tc.envKey), func(c *gin.Context) {
+				id, _ := c.Get(AdminID)
+				c.JSON(http.StatusOK, gin.H{"id": id})
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/test", nil)
+			if tc.authHeader != "" {
+				req.Header.Set("Authorization", tc.authHeader)
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantID != "" && w.Body.String() != `{"id":"`+tc.wantID+`"}` {
+				t.Fatalf("body = %s, want id=%s", w.Body.String(), tc.wantID)
+			}
+		})
+	}
+}
+
+func TestApiKeyAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/ok", ApiKeyAuth(stubServerLookup{
+		server: &repository.Server{ID: "srv-1"},
+	}), func(c *gin.Context) {
+		id, _ := c.Get(ServerID)
+		c.JSON(http.StatusOK, gin.H{"server_id": id})
+	})
+	r.GET("/deny", ApiKeyAuth(stubServerLookup{server: nil}), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	req.Header.Set("Authorization", "Bearer idx-123")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/ok status = %d, want 200", w.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/deny", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("/deny status = %d, want 401", w.Code)
+	}
+}

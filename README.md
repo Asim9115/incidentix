@@ -1,143 +1,94 @@
 # Incidentix
 
-A lightweight Go agent that runs on your Linux server, watches CPU, memory, and disk in real time, and automatically investigates production incidents using AI — without ever touching your code or modifying anything on the server.
+Incidentix is an early-stage Linux monitoring and incident investigation project. A Go agent collects host metrics and journal logs, evaluates local rules, and sends metrics, logs, and detected incidents to a Go API backed by PostgreSQL.
 
----
+The AI investigation workflow is planned. The current API does not yet provide the command queue, evidence request loop, or investigation report described in the original product direction.
 
-## The problem it solves
+## Current flow
 
-When something goes wrong at 2am — memory climbing, disk full, a service crash-looping — someone has to SSH in, dig through logs, correlate it with a recent deploy, and guess at a fix. For small teams there's no dedicated SRE. That's what Incidentix is for.
+1. The agent samples CPU, memory, and disk metrics.
+2. The agent can read and normalize matching system journal entries, retaining a local journal cursor.
+3. Local metric and log rules detect incidents.
+4. The agent sends metrics, normalized log entries, and incidents to the API using bearer-token authentication.
+5. The API stores metrics, logs, and incidents in PostgreSQL.
 
----
+The agent runs locally and calls the API outbound. Log collection should be scoped to the application being monitored; collecting the agent or API's own logs can feed generated request and agent logs back into the collector.
 
-## How it works
+## API routes
 
-1. A small Go agent runs on your server as a systemd service
-2. It samples CPU, memory, and disk on a short tick and keeps a rolling window
-3. If a rule holds for the whole window (memory above 90%, CPU saturated, disk full), it opens an incident once
-4. The control plane stores the incident, then asks the agent for specific evidence
-5. The agent runs a read-only tool, sends the result back, and the investigator writes a root-cause report with a suggested fix
-6. You review the report, open a PR, and ship the fix through your normal workflow
+Agent ingestion routes require `Authorization: Bearer <token>`:
 
-The agent never modifies production. Everything is read-only. Fixes are suggestions.
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/v1/agents/server` | Register a server and obtain its token |
+| `POST` | `/v1/agents/metrics` | Store a metric sample |
+| `POST` | `/v1/agents/logs` | Store one normalized journal entry |
+| `POST` | `/v1/incidents` | Store a detected incident |
 
-The agent only makes outbound calls. The control plane never connects in. Each step is a short request. The investigation state lives in the database, not on an open HTTP connection.
+The following unauthenticated `GET` routes currently return all matching rows for local debugging. They are temporary and should be removed after the ingestion path is verified; they are not intended as production query APIs.
 
----
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/v1/agents/metrics/all` | Inspect stored metric samples |
+| `GET` | `/v1/agents/logs/all` | Inspect stored log entries |
+| `GET` | `/v1/incidents/all` | Inspect stored incidents |
 
-## Requests
+These debug routes currently have no pagination and can return an unbounded response. Do not expose them to an untrusted network.
 
-Register a server and put the token in the agent environment. If the token is missing, the agent exits. It does not prompt.
+## Repository layout
 
-```bash
-POST /v1/agents/server
-{"name": "api-1"}
-
-→ {"server_id": "...", "token": "idx-..."}
-```
-
-The raw token is returned once. The API stores a hash. Later requests send `Authorization: Bearer <token>`. The server id comes from that token.
-
-Heartbeats:
-
-```bash
-POST /v1/agents/metrics
-Authorization: Bearer <token>
-
-{"cpu": {"usage_percent": 91.2}, "memory": {...}, "disk": {...}, "timestamp": "..."}
-```
-
-When a rule fires, the agent opens an incident with the metric window. The handler inserts the row as `investigating` and returns immediately. It does not wait for the model.
-
-```bash
-POST /v1/incidents
-Authorization: Bearer <token>
-
-{"type": "CPUHigh", "severity": "High", "metrics": [/* window */]}
-
-→ {"incident_id": "...", "status": "investigating"}
-```
-
-While the rule stays true, the agent does not open another incident. When the metric drops, it marks the incident resolved.
-
-A worker then picks the incident and asks the model what evidence it needs. The model can only choose from a fixed tool list, for example `tail_logs(source, lines)` or `top_processes(limit)`. The worker stores that as a command with status `pending`.
-
-The agent polls for work and posts the tool output:
-
-```bash
-GET /v1/commands
-Authorization: Bearer <token>
-
-→ {"id": "...", "incident_id": "...", "tool": "tail_logs", "args": {"source": "journald", "lines": 10}}
-
-POST /v1/commands/:id/result
-Authorization: Bearer <token>
-
-{"output": "..."}
-```
-
-The worker passes the output back to the model. The model either queues one more tool or writes the report on the incident and sets status to `ready`. The report is the root cause and the suggested change. The agent does not apply it.
-
-The agent refuses any tool outside the list, and it refuses anything that writes.
-
----
-
-## Stack
-
-| Part | Tech |
-|---|---|
-| Agent | Go |
-| API / control plane | Go |
-| Investigator | Python + FastAPI |
-| Database | PostgreSQL |
-| Dashboard | React |
-
-
----
-
-## Project layout
-
-```
+```text
 cmd/
-  agent/      the agent binary
-  api/        the control plane API
+  agent/       agent executable
+  api/         API executable
 internal/
   agent/
-    collector/    reads CPU, memory, disk from /proc
-    detector/     evaluates rules against the rolling window
-    transport/    outbound client: metrics, incidents, command results
-    application/  ties everything together, owns the run loop
+    application/  agent run loop and rolling windows
+    collector/    CPU, memory, and disk collection
+    detector/     metric and log rules
+    transport/    outbound metrics, logs, and incident requests
+  api/
+    database/     PostgreSQL setup and migrations
+    handler/      HTTP handlers
+    repository/   database access
+    service/      application services
+tools/
+  log-test-server/  temporary synthetic journal/API test helper
 ```
 
----
-
-## Running locally (development)
+## Development
 
 Start the API:
+
 ```bash
 go run ./cmd/api/main.go
 ```
 
-Start the agent:
+Start the agent in a separate terminal:
+
 ```bash
 go run ./cmd/agent/main.go
 ```
 
-The API listens on `:8080`. The agent POSTs metrics to `http://localhost:8080`. The bearer token in the request flow above is not wired up yet.
+The API uses PostgreSQL configuration from the environment. Configure the agent with the API URL, registered server token, and intended journal source. Check `cmd/api/main.go` and `cmd/agent/main.go` for the current configuration names and defaults.
 
----
+The temporary synthetic log test helper is in `tools/log-test-server`. It is intended for local testing, not deployment. Confirm its supported routes against the agent before using it as the ingestion target: the current helper does not implement the agent's `/v1/agents/logs` route.
 
-## Status
+## Implementation status
 
-Early development. The agent collects metrics and detects anomalies locally. The API stores servers and metrics. Token auth, incidents, and the command loop are next.
+- [x] CPU, memory, and disk sampling
+- [x] Metric rule evaluation and rolling metric window
+- [x] Journal reading, parsing, normalization, and local cursor persistence
+- [x] Log rule evaluation and rolling log window
+- [x] Bearer-token authenticated metric, log, and incident ingestion routes
+- [x] PostgreSQL persistence and migrations for metrics, logs, and incidents
+- [x] Temporary `/all` debug routes for inspecting stored data
+- [ ] Reliable log delivery with cursor advancement only after successful API persistence
+- [ ] Prevent self-generated agent/API logs from entering the monitored source
+- [ ] Align the temporary log test helper with the agent's log ingestion route
+- [ ] Incident identity, lifecycle, deduplication across restarts, and resolution persistence
+- [ ] AI investigation worker, evidence command queue, and report generation
+- [ ] Production query APIs, access controls, pagination, and retention policies
+- [ ] Dashboard and installation workflow
 
-- [x] Collector — CPU, memory, disk
-- [x] Detector — memory pressure, CPU saturation, disk full rules
-- [x] Agent loop — rolling window
-- [x] Transport — POST metrics to the API
-- [x] API with PostgreSQL — servers and metrics
-- [ ] Bearer token on agent requests
-- [ ] POST incident, poll commands, POST tool results
-- [ ] Investigator — tool choice and report
-- [ ] React dashboard
-- [ ] Install script
+See [docs/progress.md](docs/progress.md) for the latest review notes and recommended next steps.

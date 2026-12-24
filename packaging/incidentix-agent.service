@@ -1,0 +1,23 @@
+[Unit]
+Description=Incidentix Monitoring Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=incidentix
+Group=incidentix
+SupplementaryGroups=systemd-journal
+EnvironmentFile=/etc/incidentix/agent.env
+StateDirectory=incidentix
+ExecStart=/usr/local/bin/incidentix-agent
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

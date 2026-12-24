@@ -121,3 +121,44 @@ func TestResolveIncident(t *testing.T) {
 		t.Fatal("expected error for 500 status, got nil")
 	}
 }
+
+func TestRetriesOnServerErrorAndTrimsTrailingSlash(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if r.URL.Path != "/v1/agents/metrics" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if attempts < 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := New(server.URL+"/", "token")
+	if err := client.SendMetrics(context.Background(), collector.Metrics{}); err != nil {
+		t.Fatalf("expected retry to succeed, got: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+}
+
+func TestDoesNotRetryOnClientError(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "token")
+	if err := client.SendMetrics(context.Background(), collector.Metrics{}); err == nil {
+		t.Fatal("expected error for 401")
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+}

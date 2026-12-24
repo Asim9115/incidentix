@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/asim9115/incidentix/internal/api/config"
 	"github.com/asim9115/incidentix/internal/api/database"
 	"github.com/asim9115/incidentix/internal/api/handler"
 	"github.com/asim9115/incidentix/internal/api/middleware"
@@ -9,37 +10,47 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func New(db *database.DataBase) *gin.Engine {
-	r := gin.Default()
+const (
+	defaultBodyLimit  int64 = 1 << 20 // 1 MB
+	incidentBodyLimit int64 = 5 << 20 // 5 MB
+)
+
+func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
 
 	mrepo := repository.NewMetricsRepo(db)
 	metrics := service.NewMetricsService(mrepo)
 	srepo := repository.NewServerRepo(db)
 	servers := service.NewServersService(srepo)
-	ereRepo := repository.NewEventsRepo(db)
-	events := service.NewEventsService(ereRepo)
+	erepo := repository.NewEventsRepo(db)
+	events := service.NewEventsService(erepo)
 	adminRepo := repository.NewAdminRepo(db)
 
-	h := handler.New(metrics, servers, events)
+	h := handler.New(metrics, servers, events, db, cfg.HEARTBEAT_TIMEOUT)
+
+	r.GET("/healthz", h.Healthz)
+	r.GET("/readyz", h.Readyz)
 
 	agent := r.Group("/")
 	agent.Use(middleware.ApiKeyAuth(srepo))
 	{
-		agent.POST("/v1/agents/metrics", h.HandleHeartBeats)
-		agent.POST("/v1/agents/logs", h.HandleLogs)
-		agent.POST("/v1/incidents", h.HandleIncidents)
-		agent.POST("/v1/incidents/resolve", h.ResolveIncident)
+		agent.POST("/v1/agents/metrics", middleware.MaxBodySize(defaultBodyLimit), h.HandleHeartBeats)
+		agent.POST("/v1/agents/logs", middleware.MaxBodySize(defaultBodyLimit), h.HandleLogs)
+		agent.POST("/v1/incidents", middleware.MaxBodySize(incidentBodyLimit), h.HandleIncidents)
+		agent.POST("/v1/incidents/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncident)
 	}
 
 	admin := r.Group("/")
-	admin.Use(middleware.AdminMiddleware(adminRepo))
+	admin.Use(middleware.AdminMiddleware(adminRepo, cfg.ADMIN_API_KEY))
 	{
-		admin.GET("/v1/agents/metrics/all", h.DisplayAll)
-		admin.GET("/v1/agents/logs/all", h.DisplayAllLogs)
-		admin.GET("/v1/incidents/all", h.DisplayAllIncidents)
-		admin.POST("/v1/incidents/:id/resolve", h.ResolveIncidentByID)
-		admin.POST("/v1/agents/server", h.RegisterServer)
-		admin.GET("/v1/agents/server/all", h.GetAllServers)
+		admin.GET("/v1/servers", h.ListServers)
+		admin.POST("/v1/agents/server", middleware.MaxBodySize(defaultBodyLimit), h.RegisterServer)
+		admin.GET("/v1/metrics", h.ListMetrics)
+		admin.GET("/v1/logs", h.ListLogs)
+		admin.GET("/v1/incidents", h.ListIncidents)
+		admin.GET("/v1/incidents/:id", h.GetIncidentByID)
+		admin.POST("/v1/incidents/:id/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncidentByID)
 	}
 
 	return r

@@ -155,6 +155,12 @@ func TestEngine(t *testing.T) {
 	if hasType(incidents, DiskFull) {
 		t.Error("expected no DiskFull incident, but one was raised")
 	}
+
+	for _, i := range incidents {
+		if i.Type == CPUHigh && i.Metric != 99.5 {
+			t.Errorf("CPUHigh metric = %.2f, want latest sample 99.50", i.Metric)
+		}
+	}
 }
 
 func hasType(incidents []Incident, t Type) bool {

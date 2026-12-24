@@ -8,6 +8,9 @@ import (
 )
 
 func TestReaderStreamsJournalctlOutput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live journalctl test in short mode")
+	}
 	identifier := os.Getenv("LOGS_READER_TEST_IDENTIFIER")
 	if identifier == "" {
 		identifier = "incidentix"

@@ -6,7 +6,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/asim9115/incidentix/internal/agent/application"
 	"github.com/asim9115/incidentix/internal/agent/application/logs"
@@ -18,29 +21,29 @@ import (
 )
 
 func main() {
-
-	config, err := getEnv()
+	cfg, err := getEnv()
 	if err != nil {
-		log.Fatalf("failed to load config : %v", err)
+		log.Fatalf("failed to load config: %v", err)
 	}
 
-	c := collector.NewSystemCollector()
+	c := collector.NewSystemCollectorWithPath(cfg.DiskPath)
 	threshold := detector.MetricsThreshold{
-		CpuMax:    50,
-		MemoryMax: 90,
-		DiskMax:   90,
+		CpuMax:    cfg.CPUMax,
+		MemoryMax: cfg.MemoryMax,
+		DiskMax:   cfg.DiskMax,
 	}
-	t := transport.New(config.ServerUrl, config.AuthToken)
+	t := transport.New(cfg.ServerUrl, cfg.AuthToken)
 	d := detector.New(threshold)
-	agent := application.New(c, d, t)
-	if source, err := newLogCollector(config); err != nil {
+	agent := application.New(c, d, t).WithScrapeInterval(cfg.ScrapeInterval)
+
+	if source, err := newLogCollector(cfg); err != nil {
 		log.Fatalf("failed to start log collection: %v", err)
 	} else if source != nil {
 		agent.WithLogs(source, logdet.New(logdet.Threshold{
-			ClientErrorMax: 5,
-			ServerErrorMax: 3,
+			ClientErrorMax: cfg.Log4xxMax,
+			ServerErrorMax: cfg.Log5xxMax,
 		}), 100)
-		log.Printf("log collection enabled (identifier=%q unit=%q)", config.LogIdentifier, config.LogUnit)
+		log.Printf("log collection enabled (identifier=%q unit=%q)", cfg.LogIdentifier, cfg.LogUnit)
 	} else {
 		log.Printf("log collection disabled: set LOG_IDENTIFIER or LOG_UNIT")
 	}
@@ -48,7 +51,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("agent running...")
+	log.Printf("agent running (server=%s interval=%s cpu=%.0f mem=%.0f disk=%.0f)",
+		cfg.ServerUrl, cfg.ScrapeInterval, cfg.CPUMax, cfg.MemoryMax, cfg.DiskMax)
 	if err := agent.Run(ctx); err != nil {
 		log.Fatal(err)
 	}
@@ -58,34 +62,111 @@ func main() {
 type Config struct {
 	AuthToken      string
 	ServerUrl      string
+	ScrapeInterval time.Duration
+	CPUMax         float64
+	MemoryMax      float64
+	DiskMax        float64
+	DiskPath       string
 	LogIdentifier  string
 	LogUnit        string
 	LogEnvironment string
 	LogCursorPath  string
+	Log4xxMax      int
+	Log5xxMax      int
 }
 
 func getEnv() (*Config, error) {
-	if err := godotenv.Load("./../../agent.env"); err != nil {
-		return nil, err
+	if envFile := strings.TrimSpace(os.Getenv("ENV_FILE")); envFile != "" {
+		if err := godotenv.Load(envFile); err != nil {
+			return nil, fmt.Errorf("load ENV_FILE %q: %w", envFile, err)
+		}
+	} else {
+		// Optional local dev files; ignore if missing so systemd/Docker work directly from env.
+		_ = godotenv.Load("agent.env")
+		_ = godotenv.Load("./../../agent.env")
 	}
 
-	token := os.Getenv("AUTH_TOKEN")
+	token := strings.TrimSpace(os.Getenv("AUTH_TOKEN"))
 	if token == "" {
-		return nil, fmt.Errorf("add the auth token in agent.env")
+		return nil, fmt.Errorf("AUTH_TOKEN is required")
 	}
-	url := os.Getenv("SERVER_URL")
+	url := strings.TrimSpace(os.Getenv("SERVER_URL"))
 	if url == "" {
-		url = "http://localhost:8080"
+		url = "http://127.0.0.1:8080"
+	}
+
+	logUnit := strings.TrimSpace(os.Getenv("LOG_UNIT"))
+	if isSelfUnit(logUnit) {
+		return nil, fmt.Errorf("LOG_UNIT %q cannot monitor incidentix itself (causes log feedback loop)", logUnit)
+	}
+
+	diskPath := strings.TrimSpace(os.Getenv("DISK_PATH"))
+	if diskPath == "" {
+		diskPath = "/"
+	}
+
+	logEnv := strings.TrimSpace(os.Getenv("LOG_ENVIRONMENT"))
+	if logEnv == "" {
+		logEnv = "production"
 	}
 
 	return &Config{
 		AuthToken:      token,
 		ServerUrl:      url,
-		LogIdentifier:  os.Getenv("LOG_IDENTIFIER"),
-		LogUnit:        os.Getenv("LOG_UNIT"),
-		LogEnvironment: os.Getenv("LOG_ENVIRONMENT"),
-		LogCursorPath:  os.Getenv("LOG_CURSOR_PATH"),
+		ScrapeInterval: getDuration("SCRAPE_INTERVAL", 10*time.Second),
+		CPUMax:         getFloat("CPU_MAX", 85),
+		MemoryMax:      getFloat("MEMORY_MAX", 90),
+		DiskMax:        getFloat("DISK_MAX", 85),
+		DiskPath:       diskPath,
+		LogIdentifier:  strings.TrimSpace(os.Getenv("LOG_IDENTIFIER")),
+		LogUnit:        logUnit,
+		LogEnvironment: logEnv,
+		LogCursorPath:  strings.TrimSpace(os.Getenv("LOG_CURSOR_PATH")),
+		Log4xxMax:      getInt("LOG_4XX_MAX", 20),
+		Log5xxMax:      getInt("LOG_5XX_MAX", 5),
 	}, nil
+}
+
+func isSelfUnit(unit string) bool {
+	u := strings.ToLower(strings.TrimSpace(unit))
+	return u == "incidentix-agent" || u == "incidentix-agent.service" ||
+		u == "incidentix-api" || u == "incidentix-api.service"
+}
+
+func getDuration(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
+}
+
+func getFloat(key string, fallback float64) float64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f <= 0 || f > 100 {
+		return fallback
+	}
+	return f
+}
+
+func getInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	i, err := strconv.Atoi(v)
+	if err != nil || i <= 0 {
+		return fallback
+	}
+	return i
 }
 
 func newLogCollector(config *Config) (*logs.Collector, error) {

@@ -1,0 +1,21 @@
+[Unit]
+Description=Incidentix API Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=incidentix
+Group=incidentix
+EnvironmentFile=/etc/incidentix/api.env
+ExecStart=/usr/local/bin/incidentix-api
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -18,7 +18,6 @@ func ReadFileContent(path string) (string, error) {
 
 	return string(content), nil
 }
-
 func ListFiles(path string) ([]string, error) {
 	entries, err := os.ReadDir(path)
 	if err != nil {

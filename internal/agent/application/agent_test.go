@@ -196,9 +196,46 @@ func TestCollectLogSavesCursorOnlyAfterSendSuccess(t *testing.T) {
 	}
 
 	fail = false
-	agent.collectLog(context.Background(), entry)
+	agent.flushPendingLogs(context.Background())
 	if len(source.cursors) != 1 || source.cursors[0] != "cursor-42" {
 		t.Fatalf("saved cursors = %v, want [cursor-42]", source.cursors)
+	}
+}
+
+func TestCollectLogAdvancesCursorContiguously(t *testing.T) {
+	fail := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/agents/logs" && fail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	source := &stubLogSource{}
+	agent := New(stubCollector{}, detector.New(detector.MetricsThreshold{
+		CpuMax: 99, MemoryMax: 99, DiskMax: 99,
+	}), transport.New(server.URL, "token"))
+	agent.WithLogs(source, logdet.New(logdet.Threshold{
+		ClientErrorMax: 10,
+		ServerErrorMax: 10,
+	}), 20)
+
+	entry1 := logs.NormalizedLog{Timestamp: time.Now().UTC(), Service: "auth", Severity: "error", Message: "first", Cursor: "c1"}
+	entry2 := logs.NormalizedLog{Timestamp: time.Now().UTC(), Service: "auth", Severity: "error", Message: "second", Cursor: "c2"}
+
+	// Entry 1 fails -> cursor must not advance.
+	agent.collectLog(context.Background(), entry1)
+	if len(source.cursors) != 0 {
+		t.Fatalf("cursor saved after entry1 failure: %v", source.cursors)
+	}
+
+	// Entry 2 arrives while entry 1 is still pending -> API recovers and BOTH flush in order.
+	fail = false
+	agent.collectLog(context.Background(), entry2)
+	if len(source.cursors) != 2 || source.cursors[0] != "c1" || source.cursors[1] != "c2" {
+		t.Fatalf("saved cursors = %v, want [c1 c2]", source.cursors)
 	}
 }
 

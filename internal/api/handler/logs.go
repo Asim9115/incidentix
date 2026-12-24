@@ -2,10 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
 	"github.com/asim9115/incidentix/internal/api/middleware"
+	"github.com/asim9115/incidentix/internal/api/repository"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,7 +44,7 @@ type ResolveIncidentRequest struct {
 func (h *Handler) HandleLogs(c *gin.Context) {
 	var entry LogEntry
 	if err := c.ShouldBindBodyWithJSON(&entry); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 
@@ -63,29 +65,44 @@ func (h *Handler) HandleLogs(c *gin.Context) {
 
 	data, err := json.Marshal(entry)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid log payload"})
 		return
 	}
-	if err := h.events.StoreLog(c, serverID, entry.Timestamp, entry.Source, entry.Service, entry.Severity, entry.Message, entry.Cursor, data); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.events.StoreLog(c.Request.Context(), serverID, entry.Timestamp.UTC(), entry.Source, entry.Service, entry.Severity, entry.Message, entry.Cursor, data); err != nil {
+		log.Printf("store log failed (server=%s): %v", serverID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 	c.JSON(http.StatusAccepted, "stored")
 }
 
-func (h *Handler) DisplayAllLogs(c *gin.Context) {
-	logs, err := h.events.DisplayLogs(c)
+func (h *Handler) ListLogs(c *gin.Context) {
+	before, err := parseTimeParam(c.Query("before"))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid before timestamp (use RFC3339)"})
 		return
 	}
-	c.JSON(http.StatusAccepted, logs)
+
+	logs, err := h.events.ListLogs(c.Request.Context(), repository.LogsFilter{
+		ServerID: c.Query("server_id"),
+		Severity: c.Query("severity"),
+		Service:  c.Query("service"),
+		Query:    c.Query("q"),
+		Before:   before,
+		Limit:    parseLimit(c.Query("limit"), 100, 500),
+	})
+	if err != nil {
+		log.Printf("list logs failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, logs)
 }
 
 func (h *Handler) HandleIncidents(c *gin.Context) {
 	var incident Incident
 	if err := c.ShouldBindBodyWithJSON(&incident); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 
@@ -106,12 +123,13 @@ func (h *Handler) HandleIncidents(c *gin.Context) {
 
 	data, err := json.Marshal(incident)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid incident payload"})
 		return
 	}
-	res, err := h.events.StoreIncident(c, serverID, incident.Type, incident.Severity, incident.Fingerprint, incident.DetectedAt, data)
+	res, err := h.events.StoreIncident(c.Request.Context(), serverID, incident.Type, incident.Severity, incident.Fingerprint, incident.DetectedAt, data)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("store incident failed (server=%s): %v", serverID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{
@@ -124,7 +142,7 @@ func (h *Handler) HandleIncidents(c *gin.Context) {
 func (h *Handler) ResolveIncident(c *gin.Context) {
 	var req ResolveIncidentRequest
 	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 	if req.Fingerprint == "" {
@@ -143,9 +161,10 @@ func (h *Handler) ResolveIncident(c *gin.Context) {
 		return
 	}
 
-	resolved, err := h.events.ResolveIncidentByFingerprint(c, serverID, req.Fingerprint)
+	resolved, err := h.events.ResolveIncidentByFingerprint(c.Request.Context(), serverID, req.Fingerprint)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("resolve incident failed (server=%s): %v", serverID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 	if !resolved {
