@@ -17,6 +17,7 @@ const (
 
 func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	r := gin.New()
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
 	r.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.CORS_ALLOWED_ORIGINS))
 
 	mrepo := repository.NewMetricsRepo(db)
@@ -33,7 +34,7 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	r.GET("/readyz", h.Readyz)
 
 	agent := r.Group("/")
-	agent.Use(middleware.ApiKeyAuth(srepo))
+	agent.Use(middleware.RateLimit(20, 60), middleware.ApiKeyAuth(srepo))
 	{
 		agent.POST("/v1/agents/metrics", middleware.MaxBodySize(defaultBodyLimit), h.HandleHeartBeats)
 		agent.POST("/v1/agents/logs", middleware.MaxBodySize(defaultBodyLimit), h.HandleLogs)
@@ -42,7 +43,7 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	}
 
 	admin := r.Group("/")
-	admin.Use(middleware.AdminMiddleware(adminRepo, cfg.ADMIN_API_KEY))
+	admin.Use(middleware.RateLimit(10, 30), middleware.AdminMiddleware(adminRepo, cfg.ADMIN_API_KEY))
 	{
 		admin.GET("/v1/servers", h.ListServers)
 		admin.POST("/v1/agents/server", middleware.MaxBodySize(defaultBodyLimit), h.RegisterServer)
