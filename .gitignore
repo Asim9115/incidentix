@@ -36,3 +36,5 @@ agent.env
 LOG_ARCHITECTURE.md
 .incidentix.cursor
 docs/
+bin/
+cmd/api/api

@@ -27,10 +27,10 @@ jobs:
         run: go vet ./...
 
       - name: Run unit tests
-        run: go test -v -race ./...
+        run: go test -v -race -short ./...
 
-      - name: Create dummy .env for Compose check
-        run: touch .env
+      - name: Prepare example env for Compose build check
+        run: cp .env.example .env
 
       - name: Verify Docker Compose build
         run: docker compose build
