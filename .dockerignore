@@ -1,0 +1,12 @@
+.git
+.github
+.env
+agent.env
+.incidentix.cursor
+bin/
+cmd/api/api
+web/
+tools/
+docs/
+packaging/
+*.md

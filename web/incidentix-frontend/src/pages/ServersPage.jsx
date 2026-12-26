@@ -41,9 +41,11 @@ export function ServersPage({ servers, metrics, incidents, onInspectServer }) {
     }
   }
 
+  const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/+$/, '')
+
   const envSnippet = createdServer
     ? `AUTH_TOKEN="${createdServer.token}"
-SERVER_URL="${window.location.origin}"
+SERVER_URL="${apiBaseUrl}"
 SCRAPE_INTERVAL="10s"
 LOG_CURSOR_PATH="/var/lib/incidentix/agent.cursor"`
     : ''

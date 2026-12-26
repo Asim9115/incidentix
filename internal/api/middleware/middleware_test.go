@@ -124,3 +124,77 @@ func TestApiKeyAuth(t *testing.T) {
 		t.Fatalf("/deny status = %d, want 401", w.Code)
 	}
 }
+
+func TestCORS(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.Use(CORS([]string{"https://incidentix.vercel.app/"}))
+	r.GET("/v1/servers", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	// Allowed preflight
+	req := httptest.NewRequest(http.MethodOptions, "/v1/servers", nil)
+	req.Header.Set("Origin", "https://incidentix.vercel.app")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://incidentix.vercel.app" {
+		t.Fatalf("allow-origin = %q, want https://incidentix.vercel.app", got)
+	}
+
+	// Disallowed origin preflight
+	req = httptest.NewRequest(http.MethodOptions, "/v1/servers", nil)
+	req.Header.Set("Origin", "https://evil.example.com")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("disallowed preflight status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("unexpected allow-origin = %q", got)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.Use(RateLimit(1, 2))
+	r.GET("/ping", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.RemoteAddr = "203.0.113.10:1234"
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("request %d status = %d, want 200", i+1, w.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req.RemoteAddr = "203.0.113.10:1234"
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("3rd request status = %d, want 429", w.Code)
+	}
+	if w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q, want 1", w.Header().Get("Retry-After"))
+	}
+
+	// Different IP has its own bucket.
+	reqOther := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	reqOther.RemoteAddr = "203.0.113.11:1234"
+	wOther := httptest.NewRecorder()
+	r.ServeHTTP(wOther, reqOther)
+	if wOther.Code != http.StatusOK {
+		t.Fatalf("other IP status = %d, want 200", wOther.Code)
+	}
+}
