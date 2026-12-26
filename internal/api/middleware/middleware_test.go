@@ -124,3 +124,37 @@ func TestApiKeyAuth(t *testing.T) {
 		t.Fatalf("/deny status = %d, want 401", w.Code)
 	}
 }
+
+func TestCORS(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.Use(CORS([]string{"https://incidentix.vercel.app/"}))
+	r.GET("/v1/servers", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	// Allowed preflight
+	req := httptest.NewRequest(http.MethodOptions, "/v1/servers", nil)
+	req.Header.Set("Origin", "https://incidentix.vercel.app")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://incidentix.vercel.app" {
+		t.Fatalf("allow-origin = %q, want https://incidentix.vercel.app", got)
+	}
+
+	// Disallowed origin preflight
+	req = httptest.NewRequest(http.MethodOptions, "/v1/servers", nil)
+	req.Header.Set("Origin", "https://evil.example.com")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("disallowed preflight status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("unexpected allow-origin = %q", got)
+	}
+}

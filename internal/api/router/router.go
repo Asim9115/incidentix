@@ -17,7 +17,7 @@ const (
 
 func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.CORS_ALLOWED_ORIGINS))
 
 	mrepo := repository.NewMetricsRepo(db)
 	metrics := service.NewMetricsService(mrepo)

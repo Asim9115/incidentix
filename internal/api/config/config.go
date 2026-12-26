@@ -11,13 +11,14 @@ import (
 )
 
 type Config struct {
-	POSTGRES_URL           string
-	LISTEN_ADDR            string
-	GIN_MODE               string
-	ADMIN_API_KEY          string
-	HEARTBEAT_TIMEOUT      time.Duration
-	RETENTION_METRICS_DAYS int
-	RETENTION_LOGS_DAYS    int
+	POSTGRES_URL             string
+	LISTEN_ADDR              string
+	GIN_MODE                 string
+	ADMIN_API_KEY            string
+	CORS_ALLOWED_ORIGINS     []string
+	HEARTBEAT_TIMEOUT        time.Duration
+	RETENTION_METRICS_DAYS   int
+	RETENTION_LOGS_DAYS      int
 	RETENTION_INCIDENTS_DAYS int
 }
 
@@ -53,11 +54,31 @@ func Load() (*Config, error) {
 		LISTEN_ADDR:              listenAddr,
 		GIN_MODE:                 ginMode,
 		ADMIN_API_KEY:            strings.TrimSpace(os.Getenv("ADMIN_API_KEY")),
+		CORS_ALLOWED_ORIGINS:     getCSV("CORS_ALLOWED_ORIGINS", []string{"https://incidentix.vercel.app"}),
 		HEARTBEAT_TIMEOUT:        getDuration("HEARTBEAT_TIMEOUT", 90*time.Second),
 		RETENTION_METRICS_DAYS:   getInt("RETENTION_METRICS_DAYS", 14),
 		RETENTION_LOGS_DAYS:      getInt("RETENTION_LOGS_DAYS", 14),
 		RETENTION_INCIDENTS_DAYS: getInt("RETENTION_INCIDENTS_DAYS", 90),
 	}, nil
+}
+
+func getCSV(key string, fallback []string) []string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return out
 }
 
 func getInt(key string, fallback int) int {
