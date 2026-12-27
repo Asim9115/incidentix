@@ -20,6 +20,7 @@ type Config struct {
 	RETENTION_METRICS_DAYS   int
 	RETENTION_LOGS_DAYS      int
 	RETENTION_INCIDENTS_DAYS int
+	DISCORD_WEBHOOK_URL		 string
 }
 
 func Load() (*Config, error) {
@@ -49,6 +50,11 @@ func Load() (*Config, error) {
 		ginMode = "release"
 	}
 
+	DISCORD_WEBHOOK_URL := strings.TrimSpace(os.Getenv("DISCORD_WEBHOOK_URL"))
+	if DISCORD_WEBHOOK_URL == "" {
+		return nil, fmt.Errorf("DISCORD_WEBHOOK_URL is required")
+	}
+
 	return &Config{
 		POSTGRES_URL:             postgresURL,
 		LISTEN_ADDR:              listenAddr,
@@ -59,6 +65,7 @@ func Load() (*Config, error) {
 		RETENTION_METRICS_DAYS:   getInt("RETENTION_METRICS_DAYS", 14),
 		RETENTION_LOGS_DAYS:      getInt("RETENTION_LOGS_DAYS", 14),
 		RETENTION_INCIDENTS_DAYS: getInt("RETENTION_INCIDENTS_DAYS", 90),
+		DISCORD_WEBHOOK_URL:      DISCORD_WEBHOOK_URL,
 	}, nil
 }
 
