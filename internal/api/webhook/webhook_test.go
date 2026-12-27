@@ -9,6 +9,10 @@ import (
 )
 
 func Test_Webhook(t *testing.T) {
+
+	if testing.Short() {
+		t.Skip("skipping live discord webhook test in short mode")
+	}
 	_ = godotenv.Load("../../../.env")
 	webhookURL := strings.TrimSpace(os.Getenv("DISCORD_WEBHOOK_URL"))
 
