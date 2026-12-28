@@ -307,6 +307,74 @@ func TestCollectMetricsResolvesWhenRecovered(t *testing.T) {
 	}
 }
 
+func TestSyncConfigHydratesAndHotReloads(t *testing.T) {
+	var mu sync.Mutex
+	configCalls := 0
+	version := 1
+	resolved := false
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/agents/config":
+			configCalls++
+			_ = json.NewEncoder(w).Encode(transport.AgentConfig{
+				ConfigVersion:     version,
+				ScrapeIntervalSec: 15,
+				CPUMax:            75,
+				MemoryMax:         85,
+				DiskMax:           80,
+				LogWindowSec:      180,
+				Log4xxMax:         10,
+				Log5xxMax:         3,
+				OpenFingerprints:  []string{string(detector.CPUHigh)},
+			})
+		case "/v1/agents/metrics":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]int{"config_version": version})
+		case "/v1/incidents/resolve":
+			resolved = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer server.Close()
+
+	sd := detector.New(detector.MetricsThreshold{CpuMax: 85, MemoryMax: 90, DiskMax: 85})
+	ld := logdet.New(logdet.Threshold{ClientErrorMax: 20, ServerErrorMax: 5, Window: 2 * time.Minute})
+	agent := New(stubCollector{}, sd, transport.New(server.URL, "token"))
+	agent.WithLogs(&stubLogSource{}, ld, 50)
+
+	// Startup sync hydrates open_fingerprints and applies initial config.
+	if !agent.syncConfig(context.Background()) {
+		t.Fatal("expected initial syncConfig to succeed")
+	}
+	if _, ok := agent.openIncidents[string(detector.CPUHigh)]; !ok {
+		t.Fatal("expected CPUHigh hydrated into openIncidents")
+	}
+
+	// Bump server config_version and collect normal metrics -> resolves CPUHigh and reloads v2.
+	mu.Lock()
+	version = 2
+	mu.Unlock()
+
+	agent.collectMetrics(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if configCalls != 2 {
+		t.Fatalf("configCalls = %d, want 2", configCalls)
+	}
+	if !resolved {
+		t.Fatal("expected hydrated CPUHigh incident to resolve on healthy metric")
+	}
+	if agent.scrapeInterval != 15*time.Second || agent.configVersion != 2 {
+		t.Fatalf("interval=%s version=%d, want 15s/2", agent.scrapeInterval, agent.configVersion)
+	}
+}
+
 // import (
 // 	"context"
 // 	"testing"

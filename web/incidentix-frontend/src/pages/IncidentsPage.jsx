@@ -342,7 +342,39 @@ export function IncidentsPage({ servers, incidents }) {
                             </div>
                           </div>
 
-                          {!parsedData?.metrics && !parsedData?.logs ? (
+                          {Array.isArray(parsedData?.processes) && parsedData.processes.length > 0 ? (
+                            <div className="mt-3 rounded border border-line bg-canvas p-3">
+                              <div className="mb-2 border-b border-line pb-1.5 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
+                                Top Processes at Detection
+                              </div>
+                              <table className="w-full border-collapse text-left font-mono text-[11px]">
+                                <thead>
+                                  <tr className="text-fg-muted">
+                                    <th scope="col" className="py-1 pr-3">PID</th>
+                                    <th scope="col" className="py-1 pr-3">Process</th>
+                                    <th scope="col" className="py-1 pr-3 text-right">CPU %</th>
+                                    <th scope="col" className="py-1 text-right">RAM %</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-line">
+                                  {parsedData.processes.map((proc) => (
+                                    <tr key={proc.pid}>
+                                      <td className="py-1 pr-3 text-fg-muted">{proc.pid}</td>
+                                      <td className="py-1 pr-3 text-fg">{proc.name}</td>
+                                      <td className="py-1 pr-3 text-right tabular-nums text-fg-secondary">
+                                        {Number(proc.cpu_percent || 0).toFixed(1)}%
+                                      </td>
+                                      <td className="py-1 text-right tabular-nums text-fg-secondary">
+                                        {Number(proc.mem_percent || 0).toFixed(1)}%
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : null}
+
+                          {!parsedData?.metrics && !parsedData?.logs && !parsedData?.processes ? (
                             <pre className="mt-3 max-h-72 overflow-auto rounded border border-line bg-canvas p-3 text-[11px] leading-relaxed text-fg-secondary">
                               {JSON.stringify(parsedData ?? inc.data, null, 2)}
                             </pre>

@@ -42,6 +42,7 @@ func main() {
 		agent.WithLogs(source, logdet.New(logdet.Threshold{
 			ClientErrorMax: cfg.Log4xxMax,
 			ServerErrorMax: cfg.Log5xxMax,
+			Window:         cfg.LogWindow,
 		}), 100)
 		log.Printf("log collection enabled (identifier=%q unit=%q)", cfg.LogIdentifier, cfg.LogUnit)
 	} else {
@@ -71,6 +72,7 @@ type Config struct {
 	LogUnit        string
 	LogEnvironment string
 	LogCursorPath  string
+	LogWindow      time.Duration
 	Log4xxMax      int
 	Log5xxMax      int
 }
@@ -122,6 +124,7 @@ func getEnv() (*Config, error) {
 		LogUnit:        logUnit,
 		LogEnvironment: logEnv,
 		LogCursorPath:  strings.TrimSpace(os.Getenv("LOG_CURSOR_PATH")),
+		LogWindow:      getDuration("LOG_WINDOW", 2*time.Minute),
 		Log4xxMax:      getInt("LOG_4XX_MAX", 20),
 		Log5xxMax:      getInt("LOG_5XX_MAX", 5),
 	}, nil

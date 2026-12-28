@@ -35,6 +35,7 @@ type Incident struct {
 	DetectedAt  time.Time       `json:"detected_at,omitempty"`
 	Metrics     json.RawMessage `json:"metrics,omitempty"`
 	Logs        json.RawMessage `json:"logs,omitempty"`
+	Processes   json.RawMessage `json:"processes,omitempty"`
 }
 
 type ResolveIncidentRequest struct {

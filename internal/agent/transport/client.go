@@ -16,15 +16,29 @@ import (
 )
 
 const (
-	maxRetries    = 4
-	baseBackoff   = 200 * time.Millisecond
-	maxBackoff    = 5 * time.Second
+	maxRetries  = 4
+	baseBackoff = 200 * time.Millisecond
+	maxBackoff  = 5 * time.Second
 )
 
 type Client struct {
 	httpClient *http.Client
 	baseUrl    string
 	authtoken  string
+}
+
+type AgentConfig struct {
+	ServerID          string   `json:"server_id"`
+	ConfigVersion     int      `json:"config_version"`
+	Preset            string   `json:"preset"`
+	ScrapeIntervalSec int      `json:"scrape_interval_sec"`
+	CPUMax            float64  `json:"cpu_max"`
+	MemoryMax         float64  `json:"memory_max"`
+	DiskMax           float64  `json:"disk_max"`
+	LogWindowSec      int      `json:"log_window_sec"`
+	Log4xxMax         int      `json:"log_4xx_max"`
+	Log5xxMax         int      `json:"log_5xx_max"`
+	OpenFingerprints  []string `json:"open_fingerprints"`
 }
 
 func New(baseUrl string, authToken string) *Client {
@@ -37,31 +51,55 @@ func New(baseUrl string, authToken string) *Client {
 	}
 }
 
-func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) error {
+func (c *Client) GetConfig(ctx context.Context) (*AgentConfig, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/v1/agents/config", nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed fetching config: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
+
+	var cfg AgentConfig
+	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("failed decoding config: %w", err)
+	}
+	return &cfg, nil
+}
+
+func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) (int, error) {
 	data, err := json.Marshal(metrics)
 	if err != nil {
-		return fmt.Errorf("failed converting to json: %w", err)
+		return 0, fmt.Errorf("failed converting to json: %w", err)
 	}
 
 	resp, err := c.doRequest(ctx, http.MethodPost, "/v1/agents/metrics", data)
 	if err != nil {
-		return fmt.Errorf("failed sending metrics: %w", err)
+		return 0, fmt.Errorf("failed sending metrics: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return 0, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
-	return nil
+
+	var ack struct {
+		ConfigVersion int `json:"config_version"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&ack)
+	return ack.ConfigVersion, nil
 }
 
 type Incident struct {
-	Type        string              `json:"type"`
-	Severity    string              `json:"severity"`
-	Fingerprint string              `json:"fingerprint,omitempty"`
-	DetectedAt  time.Time           `json:"detected_at,omitempty"`
-	Metrics     []collector.Metrics `json:"metrics,omitempty"`
-	Logs        []logs.LogEvent     `json:"logs,omitempty"`
+	Type        string                  `json:"type"`
+	Severity    string                  `json:"severity"`
+	Fingerprint string                  `json:"fingerprint,omitempty"`
+	DetectedAt  time.Time               `json:"detected_at,omitempty"`
+	Metrics     []collector.Metrics     `json:"metrics,omitempty"`
+	Logs        []logs.LogEvent         `json:"logs,omitempty"`
+	Processes   []collector.ProcessStat `json:"processes,omitempty"`
 }
 
 func (c *Client) SendIncident(ctx context.Context, incident Incident) error {
@@ -142,11 +180,17 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 			}
 		}
 
-		req, err := http.NewRequestWithContext(ctx, method, c.baseUrl+path, bytes.NewReader(body))
+		var bodyReader io.Reader
+		if body != nil {
+			bodyReader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.baseUrl+path, bodyReader)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", "application/json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		req.Header.Set("Authorization", "Bearer "+c.authtoken)
 
 		resp, err := c.httpClient.Do(req)
