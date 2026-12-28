@@ -15,6 +15,9 @@ import (
 const (
 	defaultScrapeInterval = 10 * time.Second
 	maxPendingLogs        = 500
+	maxEvidenceMetrics    = 10
+	maxEvidenceLogs       = 20
+	topProcessCount       = 5
 )
 
 // logSource streams normalized journal entries. *logs.Collector implements it.
@@ -69,6 +72,7 @@ type Agent struct {
 	window         *MetricsWindow
 	transport      *transport.Client
 	scrapeInterval time.Duration
+	configVersion  int
 	logSource      logSource
 	logDetector    logdet.Detector
 	logsWindow     *LogsWindow
@@ -109,6 +113,12 @@ func (a *Agent) WithLogs(source logSource, d logdet.Detector, windowSize int) *A
 }
 
 func (a *Agent) Run(ctx context.Context) error {
+	if a.transport != nil {
+		if prev := a.scrapeInterval; a.syncConfig(ctx) && a.scrapeInterval != prev {
+			log.Printf("loaded server config (version=%d interval=%s)", a.configVersion, a.scrapeInterval)
+		}
+	}
+
 	ticker := time.NewTicker(a.scrapeInterval)
 	defer ticker.Stop()
 
@@ -123,8 +133,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			prevInterval := a.scrapeInterval
 			a.collectMetrics(ctx)
+			if a.scrapeInterval != prevInterval {
+				ticker.Reset(a.scrapeInterval)
+			}
 			a.flushPendingLogs(ctx)
+			a.evaluateLogs(ctx)
 		case entry, ok := <-logCh:
 			if !ok {
 				logCh = nil
@@ -143,6 +158,46 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
+func (a *Agent) syncConfig(ctx context.Context) bool {
+	if a.transport == nil {
+		return false
+	}
+	cfg, err := a.transport.GetConfig(ctx)
+	if err != nil {
+		log.Printf("config sync skipped (using current thresholds): %v", err)
+		return false
+	}
+
+	if cfg.ScrapeIntervalSec >= 5 {
+		a.scrapeInterval = time.Duration(cfg.ScrapeIntervalSec) * time.Second
+	}
+	if sd, ok := a.detector.(*detector.SystemDetector); ok && cfg.CPUMax > 0 && cfg.MemoryMax > 0 && cfg.DiskMax > 0 {
+		sd.SetThreshold(detector.MetricsThreshold{
+			CpuMax:    cfg.CPUMax,
+			MemoryMax: cfg.MemoryMax,
+			DiskMax:   cfg.DiskMax,
+		})
+	}
+	if ld, ok := a.logDetector.(*logdet.LogDetector); ok && cfg.Log4xxMax > 0 && cfg.Log5xxMax > 0 {
+		win := time.Duration(cfg.LogWindowSec) * time.Second
+		if win <= 0 {
+			win = 2 * time.Minute
+		}
+		ld.SetThreshold(logdet.Threshold{
+			ClientErrorMax: cfg.Log4xxMax,
+			ServerErrorMax: cfg.Log5xxMax,
+			Window:         win,
+		})
+	}
+	for _, fp := range cfg.OpenFingerprints {
+		if fp != "" {
+			a.openIncidents[fp] = struct{}{}
+		}
+	}
+	a.configVersion = cfg.ConfigVersion
+	return true
+}
+
 func (a *Agent) collectMetrics(ctx context.Context) {
 	metrics, err := a.collector.Collect()
 	if err != nil {
@@ -151,8 +206,13 @@ func (a *Agent) collectMetrics(ctx context.Context) {
 	}
 	a.window.Push(metrics)
 	if a.transport != nil {
-		if err := a.transport.SendMetrics(ctx, metrics); err != nil {
+		cfgVersion, err := a.transport.SendMetrics(ctx, metrics)
+		if err != nil {
 			log.Printf("failed to send metrics: %v", err)
+		} else if cfgVersion > 0 && cfgVersion != a.configVersion {
+			if a.syncConfig(ctx) {
+				log.Printf("reloaded server config (version=%d interval=%s)", a.configVersion, a.scrapeInterval)
+			}
 		}
 	}
 	incidents := a.detector.EvaluateMetrics(a.window.Metrics)
@@ -161,7 +221,7 @@ func (a *Agent) collectMetrics(ctx context.Context) {
 		kind := string(inc.Type)
 		active[kind] = struct{}{}
 		log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
-		a.postIncident(ctx, kind, inc.Severity, a.window.Metrics, nil)
+		a.postIncident(ctx, kind, inc.Severity, tailMetrics(a.window.Metrics, maxEvidenceMetrics), nil)
 	}
 	a.closeMissing(ctx, active, []string{
 		string(detector.CPUHigh),
@@ -179,7 +239,11 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 	if a.transport != nil {
 		a.sendLogContiguous(ctx, entry)
 	}
-	if a.logDetector == nil {
+	a.evaluateLogs(ctx)
+}
+
+func (a *Agent) evaluateLogs(ctx context.Context) {
+	if a.logsWindow == nil || a.logDetector == nil {
 		return
 	}
 	incidents := a.logDetector.EvaluateLogs(a.logsWindow.Logs)
@@ -189,7 +253,7 @@ func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
 		active[kind] = struct{}{}
 		log.Printf("[INCIDENT] type=%s severity=%s status=%d count=%d route=%s service=%s",
 			inc.Type, inc.Severity, inc.StatusCode, inc.Count, inc.Route, inc.Service)
-		a.postIncident(ctx, kind, inc.Severity, nil, a.logsWindow.Logs)
+		a.postIncident(ctx, kind, inc.Severity, nil, tailLogs(a.logsWindow.Logs, maxEvidenceLogs))
 		if a.onLogIncident != nil {
 			a.onLogIncident(inc)
 		}
@@ -254,6 +318,14 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 	if a.transport == nil {
 		return
 	}
+
+	var procs []collector.ProcessStat
+	if kind == string(detector.CPUHigh) {
+		procs = collector.CollectTopProcesses(topProcessCount, false)
+	} else if kind == string(detector.MemoryPressure) {
+		procs = collector.CollectTopProcesses(topProcessCount, true)
+	}
+
 	err := a.transport.SendIncident(ctx, transport.Incident{
 		Type:        kind,
 		Severity:    severity,
@@ -261,6 +333,7 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 		DetectedAt:  time.Now().UTC(),
 		Metrics:     metrics,
 		Logs:        entries,
+		Processes:   procs,
 	})
 	if err != nil {
 		delete(a.openIncidents, kind)
@@ -284,6 +357,20 @@ func (a *Agent) closeMissing(ctx context.Context, active map[string]struct{}, kn
 		}
 		delete(a.openIncidents, kind)
 	}
+}
+
+func tailMetrics(items []collector.Metrics, max int) []collector.Metrics {
+	if len(items) <= max {
+		return items
+	}
+	return items[len(items)-max:]
+}
+
+func tailLogs(items []logs.LogEvent, max int) []logs.LogEvent {
+	if len(items) <= max {
+		return items
+	}
+	return items[len(items)-max:]
 }
 
 func generateFingerPrint(s string) string {

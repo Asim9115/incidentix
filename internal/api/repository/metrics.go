@@ -23,6 +23,7 @@ type Metrics struct {
 }
 
 type MetricsFilter struct {
+	UserID   string
 	ServerID string
 	From     time.Time
 	To       time.Time
@@ -45,17 +46,21 @@ func (r *MetricsRepo) List(ctx context.Context, f MetricsFilter) ([]Metrics, err
 	var conds []string
 	var args []any
 
+	if f.UserID != "" {
+		args = append(args, f.UserID)
+		conds = append(conds, fmt.Sprintf("s.user_id = $%d", len(args)))
+	}
 	if f.ServerID != "" {
 		args = append(args, f.ServerID)
-		conds = append(conds, fmt.Sprintf("server_id = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("m.server_id = $%d", len(args)))
 	}
 	if !f.From.IsZero() {
 		args = append(args, f.From)
-		conds = append(conds, fmt.Sprintf("ts >= $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("m.ts >= $%d", len(args)))
 	}
 	if !f.To.IsZero() {
 		args = append(args, f.To)
-		conds = append(conds, fmt.Sprintf("ts <= $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("m.ts <= $%d", len(args)))
 	}
 
 	limit := f.Limit
@@ -67,11 +72,11 @@ func (r *MetricsRepo) List(ctx context.Context, f MetricsFilter) ([]Metrics, err
 	}
 	args = append(args, limit)
 
-	query := "SELECT id, server_id, cpu, ram, space, ts FROM metrics"
+	query := "SELECT m.id, m.server_id, m.cpu, m.ram, m.space, m.ts FROM metrics m JOIN servers s ON s.id = m.server_id"
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += fmt.Sprintf(" ORDER BY ts DESC LIMIT $%d", len(args))
+	query += fmt.Sprintf(" ORDER BY m.ts DESC LIMIT $%d", len(args))
 
 	rows, err := r.db.Pool.Query(ctx, query, args...)
 	if err != nil {

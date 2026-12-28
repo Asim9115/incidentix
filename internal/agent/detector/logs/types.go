@@ -24,4 +24,5 @@ const (
 type Threshold struct {
 	ClientErrorMax int
 	ServerErrorMax int
+	Window         time.Duration
 }

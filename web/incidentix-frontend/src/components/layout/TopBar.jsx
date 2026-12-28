@@ -30,6 +30,14 @@ const TAB_TITLES = {
     title: 'Incidents',
     subtitle: 'Active and resolved anomalies with evidence payloads',
   },
+  settings: {
+    title: 'Settings',
+    subtitle: 'Account profile and private Discord alert delivery',
+  },
+  admin: {
+    title: 'Admin Panel',
+    subtitle: 'All users, fleet inventory, incidents, and database maintenance',
+  },
 }
 
 export function TopBar({

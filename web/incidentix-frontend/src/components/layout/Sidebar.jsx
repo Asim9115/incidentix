@@ -4,6 +4,8 @@ const NAV_ITEMS = [
   { id: 'metrics', label: 'Metrics', code: '03' },
   { id: 'logs', label: 'Logs', code: '04' },
   { id: 'incidents', label: 'Incidents', code: '05' },
+  { id: 'settings', label: 'Settings', code: '06' },
+  { id: 'admin', label: 'Admin', code: '07', adminOnly: true },
 ]
 
 export function Sidebar({
@@ -13,6 +15,7 @@ export function Sidebar({
   openIncidentCount = 0,
   apiConnected,
   isFetching,
+  user,
   onSignOut,
 }) {
   return (
@@ -53,7 +56,7 @@ export function Sidebar({
       </div>
 
       <nav aria-label="Sections" className="flex flex-row gap-1 overflow-x-auto p-2.5 lg:flex-1 lg:flex-col">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
           const isActive = activeTab === item.id
           const count = counts[item.id]
           const hasAlert = item.id === 'incidents' && openIncidentCount > 0
@@ -132,13 +135,19 @@ export function Sidebar({
             <kbd className="rounded border border-line bg-surface-inset px-1 py-0.5 text-fg-secondary">/</kbd> search
           </span>
         </div>
+        {user ? (
+          <div className="mt-3 border-t border-line pt-2.5">
+            <div className="truncate font-mono text-[11px] text-fg">{user.name || user.email}</div>
+            <div className="truncate font-mono text-[10px] text-fg-muted">{user.email}</div>
+          </div>
+        ) : null}
         {onSignOut ? (
           <button
             type="button"
             onClick={onSignOut}
-            className="mt-3 w-full rounded border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
+            className="mt-2.5 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
           >
-            Change Admin Token
+            Sign Out
           </button>
         ) : null}
       </div>

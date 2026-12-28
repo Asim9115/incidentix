@@ -35,6 +35,7 @@ type Incident struct {
 	DetectedAt  time.Time       `json:"detected_at,omitempty"`
 	Metrics     json.RawMessage `json:"metrics,omitempty"`
 	Logs        json.RawMessage `json:"logs,omitempty"`
+	Processes   json.RawMessage `json:"processes,omitempty"`
 }
 
 type ResolveIncidentRequest struct {
@@ -84,6 +85,7 @@ func (h *Handler) ListLogs(c *gin.Context) {
 	}
 
 	logs, err := h.events.ListLogs(c.Request.Context(), repository.LogsFilter{
+		UserID:   c.GetString(middleware.UserID),
 		ServerID: c.Query("server_id"),
 		Severity: c.Query("severity"),
 		Service:  c.Query("service"),

@@ -48,7 +48,14 @@ type IncidentUpsertResult struct {
 	Created bool   `json:"created"`
 }
 
+type AlertTarget struct {
+	ServerName        string
+	DiscordWebhookURL string
+	DiscordUserID     string
+}
+
 type LogsFilter struct {
+	UserID   string
 	ServerID string
 	Severity string
 	Service  string
@@ -58,6 +65,7 @@ type LogsFilter struct {
 }
 
 type IncidentsFilter struct {
+	UserID   string
 	ServerID string
 	Status   string
 	Severity string
@@ -115,12 +123,40 @@ func (r *EventsRepo) InsertIncident(ctx context.Context, id, serverID, incidentT
 	return &res, nil
 }
 
-func (r *EventsRepo) GetServerName(ctx context.Context, serverID string) string {
-	var name string
-	if err := r.db.Pool.QueryRow(ctx, `SELECT name FROM servers WHERE id = $1`, serverID).Scan(&name); err != nil {
-		return ""
+func (r *EventsRepo) GetAlertTarget(ctx context.Context, serverID string) AlertTarget {
+	var target AlertTarget
+	_ = r.db.Pool.QueryRow(ctx, `
+		SELECT
+			s.name,
+			COALESCE(NULLIF(s.discord_webhook_url, ''), u.discord_webhook_url, ''),
+			COALESCE(u.discord_user_id, '')
+		FROM servers s
+		LEFT JOIN users u ON u.id = s.user_id
+		WHERE s.id = $1
+	`, serverID).Scan(&target.ServerName, &target.DiscordWebhookURL, &target.DiscordUserID)
+	return target
+}
+
+func (r *EventsRepo) ListOpenFingerprints(ctx context.Context, serverID string) ([]string, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT DISTINCT fingerprint
+		FROM incidents
+		WHERE server_id = $1 AND status <> 'solved' AND fingerprint IS NOT NULL AND fingerprint <> ''
+	`, serverID)
+	if err != nil {
+		return nil, err
 	}
-	return name
+	defer rows.Close()
+
+	out := make([]string, 0)
+	for rows.Next() {
+		var fp string
+		if err := rows.Scan(&fp); err != nil {
+			return nil, err
+		}
+		out = append(out, fp)
+	}
+	return out, rows.Err()
 }
 
 func (r *EventsRepo) ResolveIncidentByFingerprint(ctx context.Context, serverID, fingerprint string) (*IncidentRecord, error) {
@@ -131,6 +167,24 @@ func (r *EventsRepo) ResolveIncidentByFingerprint(ctx context.Context, serverID,
 		WHERE server_id = $1 AND fingerprint = $2 AND status <> 'solved'
 		RETURNING id, server_id, type, severity, COALESCE(fingerprint, ''), resolved_at
 	`, serverID, fingerprint).Scan(&inc.ID, &inc.ServerID, &inc.Type, &inc.Severity, &inc.Fingerprint, &inc.ResolvedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &inc, nil
+}
+
+func (r *EventsRepo) ResolveIncidentByIDForUser(ctx context.Context, id, userID string) (*IncidentRecord, error) {
+	var inc IncidentRecord
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE incidents i
+		SET status = 'solved', resolved_at = NOW(), last_seen_at = NOW()
+		FROM servers s
+		WHERE i.id = $1 AND i.server_id = s.id AND s.user_id = $2 AND i.status <> 'solved'
+		RETURNING i.id, i.server_id, i.type, i.severity, COALESCE(i.fingerprint, ''), i.resolved_at
+	`, id, userID).Scan(&inc.ID, &inc.ServerID, &inc.Type, &inc.Severity, &inc.Fingerprint, &inc.ResolvedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -161,25 +215,29 @@ func (r *EventsRepo) ListLogs(ctx context.Context, f LogsFilter) ([]LogRecord, e
 	var conds []string
 	var args []any
 
+	if f.UserID != "" {
+		args = append(args, f.UserID)
+		conds = append(conds, fmt.Sprintf("s.user_id = $%d", len(args)))
+	}
 	if f.ServerID != "" {
 		args = append(args, f.ServerID)
-		conds = append(conds, fmt.Sprintf("server_id = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("l.server_id = $%d", len(args)))
 	}
 	if f.Severity != "" {
 		args = append(args, strings.ToLower(f.Severity))
-		conds = append(conds, fmt.Sprintf("LOWER(severity) = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("LOWER(l.severity) = $%d", len(args)))
 	}
 	if f.Service != "" {
 		args = append(args, f.Service)
-		conds = append(conds, fmt.Sprintf("service = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("l.service = $%d", len(args)))
 	}
 	if f.Query != "" {
 		args = append(args, "%"+f.Query+"%")
-		conds = append(conds, fmt.Sprintf("message ILIKE $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("l.message ILIKE $%d", len(args)))
 	}
 	if !f.Before.IsZero() {
 		args = append(args, f.Before)
-		conds = append(conds, fmt.Sprintf("ts < $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("l.ts < $%d", len(args)))
 	}
 
 	limit := f.Limit
@@ -191,11 +249,11 @@ func (r *EventsRepo) ListLogs(ctx context.Context, f LogsFilter) ([]LogRecord, e
 	}
 	args = append(args, limit)
 
-	query := "SELECT id, server_id, ts, source, service, severity, message, cursor, data FROM logs"
+	query := "SELECT l.id, l.server_id, l.ts, l.source, l.service, l.severity, l.message, l.cursor, l.data FROM logs l JOIN servers s ON s.id = l.server_id"
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += fmt.Sprintf(" ORDER BY ts DESC LIMIT $%d", len(args))
+	query += fmt.Sprintf(" ORDER BY l.ts DESC LIMIT $%d", len(args))
 
 	rows, err := r.db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -223,17 +281,21 @@ func (r *EventsRepo) ListIncidents(ctx context.Context, f IncidentsFilter) ([]In
 	var conds []string
 	var args []any
 
+	if f.UserID != "" {
+		args = append(args, f.UserID)
+		conds = append(conds, fmt.Sprintf("s.user_id = $%d", len(args)))
+	}
 	if f.ServerID != "" {
 		args = append(args, f.ServerID)
-		conds = append(conds, fmt.Sprintf("server_id = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("i.server_id = $%d", len(args)))
 	}
 	if f.Status != "" {
 		args = append(args, f.Status)
-		conds = append(conds, fmt.Sprintf("status = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("i.status = $%d", len(args)))
 	}
 	if f.Severity != "" {
 		args = append(args, strings.ToLower(f.Severity))
-		conds = append(conds, fmt.Sprintf("LOWER(severity) = $%d", len(args)))
+		conds = append(conds, fmt.Sprintf("LOWER(i.severity) = $%d", len(args)))
 	}
 
 	limit := f.Limit
@@ -245,11 +307,11 @@ func (r *EventsRepo) ListIncidents(ctx context.Context, f IncidentsFilter) ([]In
 	}
 	args = append(args, limit)
 
-	query := "SELECT id, server_id, ts, type, severity, status, COALESCE(fingerprint, ''), COALESCE(detected_at, ts), COALESCE(last_seen_at, ts), resolved_at, data FROM incidents"
+	query := "SELECT i.id, i.server_id, i.ts, i.type, i.severity, i.status, COALESCE(i.fingerprint, ''), COALESCE(i.detected_at, i.ts), COALESCE(i.last_seen_at, i.ts), i.resolved_at, i.data FROM incidents i JOIN servers s ON s.id = i.server_id"
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += fmt.Sprintf(" ORDER BY ts DESC LIMIT $%d", len(args))
+	query += fmt.Sprintf(" ORDER BY i.ts DESC LIMIT $%d", len(args))
 
 	rows, err := r.db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -285,14 +347,15 @@ func (r *EventsRepo) ListIncidents(ctx context.Context, f IncidentsFilter) ([]In
 	return incidents, nil
 }
 
-func (r *EventsRepo) GetIncidentByID(ctx context.Context, id string) (*IncidentRecord, error) {
+func (r *EventsRepo) GetIncidentByIDForUser(ctx context.Context, id, userID string) (*IncidentRecord, error) {
 	var incident IncidentRecord
 	var data []byte
 	err := r.db.Pool.QueryRow(ctx, `
-		SELECT id, server_id, ts, type, severity, status, COALESCE(fingerprint, ''), COALESCE(detected_at, ts), COALESCE(last_seen_at, ts), resolved_at, data
-		FROM incidents
-		WHERE id = $1
-	`, id).Scan(
+		SELECT i.id, i.server_id, i.ts, i.type, i.severity, i.status, COALESCE(i.fingerprint, ''), COALESCE(i.detected_at, i.ts), COALESCE(i.last_seen_at, i.ts), i.resolved_at, i.data
+		FROM incidents i
+		JOIN servers s ON s.id = i.server_id
+		WHERE i.id = $1 AND s.user_id = $2
+	`, id, userID).Scan(
 		&incident.ID,
 		&incident.ServerID,
 		&incident.Timestamp,

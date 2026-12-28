@@ -8,15 +8,16 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
 const (
-	maxRetries     = 4
-	baseBackoff    = 200 * time.Millisecond
-	maxBackoff     = 5 * time.Second
-	maxContentLen  = 2000
+	maxRetries    = 4
+	baseBackoff   = 200 * time.Millisecond
+	maxBackoff    = 5 * time.Second
+	maxContentLen = 2000
 )
 
 type Webhook struct {
@@ -34,16 +35,20 @@ type DiscordAllowedMentions struct {
 	Users []string `json:"users,omitempty"`
 }
 
-func New(url string, userID ...string) *Webhook {
+func New(rawURL string, userID ...string) *Webhook {
 	uid := ""
 	if len(userID) > 0 {
 		uid = strings.TrimSpace(userID[0])
 	}
 	return &Webhook{
-		WebhookURL: strings.TrimSpace(url),
+		WebhookURL: strings.TrimSpace(rawURL),
 		UserID:     uid,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
+			// Prevent open redirects from hitting internal/metadata addresses.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
@@ -52,13 +57,55 @@ func (w *Webhook) Enabled() bool {
 	return w != nil && w.WebhookURL != ""
 }
 
+// ValidateDiscordWebhookURL ensures user-supplied URLs only target Discord webhook endpoints over HTTPS.
+func ValidateDiscordWebhookURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid webhook URL")
+	}
+	if u.Scheme != "https" || u.User != nil {
+		return "", fmt.Errorf("discord webhook must use https")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "discord.com" && host != "discordapp.com" {
+		return "", fmt.Errorf("webhook host must be discord.com or discordapp.com")
+	}
+	if u.Port() != "" {
+		return "", fmt.Errorf("custom ports are not allowed on discord webhook URLs")
+	}
+	if !strings.HasPrefix(u.Path, "/api/webhooks/") || len(u.Path) <= len("/api/webhooks/") {
+		return "", fmt.Errorf("webhook path must start with /api/webhooks/")
+	}
+	return u.String(), nil
+}
+
 func (w *Webhook) SendAlert(ctx context.Context, userID, message string) error {
 	if !w.Enabled() {
 		return nil
 	}
-
 	if userID == "" {
 		userID = w.UserID
+	}
+	return w.SendAlertTo(ctx, w.WebhookURL, userID, message)
+}
+
+func (w *Webhook) SendAlertTo(ctx context.Context, targetURL, userID, message string) error {
+	if w == nil {
+		return nil
+	}
+	target := strings.TrimSpace(targetURL)
+	if target == "" {
+		target = w.WebhookURL
+		if userID == "" {
+			userID = w.UserID
+		}
+	}
+	if target == "" {
+		return nil
 	}
 
 	payload := DiscordPayload{
@@ -77,7 +124,7 @@ func (w *Webhook) SendAlert(ctx context.Context, userID, message string) error {
 		return fmt.Errorf("failed to marshal discord payload: %w", err)
 	}
 
-	resp, err := w.doRequest(ctx, http.MethodPost, "", body)
+	resp, err := w.doRequest(ctx, http.MethodPost, target, body)
 	if err != nil {
 		return fmt.Errorf("failed to send discord alert: %w", err)
 	}
@@ -102,7 +149,7 @@ func truncateRunes(s string, max int) string {
 	return string(runes[:max-3]) + "..."
 }
 
-func (w *Webhook) doRequest(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (w *Webhook) doRequest(ctx context.Context, method, targetURL string, body []byte) (*http.Response, error) {
 	backoff := baseBackoff
 	var lastErr error
 
@@ -124,7 +171,7 @@ func (w *Webhook) doRequest(ctx context.Context, method, path string, body []byt
 			}
 		}
 
-		req, err := http.NewRequestWithContext(ctx, method, w.WebhookURL+path, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}

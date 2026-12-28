@@ -12,7 +12,7 @@ import (
 type stubEventsStore struct {
 	upsertRes  *repository.IncidentUpsertResult
 	resolveInc *repository.IncidentRecord
-	serverName string
+	target     repository.AlertTarget
 }
 
 func (s *stubEventsStore) InsertLog(_ context.Context, _, _ string, _ time.Time, _, _, _, _, _ string, _ []byte) error {
@@ -27,12 +27,20 @@ func (s *stubEventsStore) ResolveIncidentByFingerprint(_ context.Context, _, _ s
 	return s.resolveInc, nil
 }
 
+func (s *stubEventsStore) ResolveIncidentByIDForUser(_ context.Context, _, _ string) (*repository.IncidentRecord, error) {
+	return s.resolveInc, nil
+}
+
 func (s *stubEventsStore) ResolveIncidentByID(_ context.Context, _ string) (*repository.IncidentRecord, error) {
 	return s.resolveInc, nil
 }
 
-func (s *stubEventsStore) GetServerName(_ context.Context, _ string) string {
-	return s.serverName
+func (s *stubEventsStore) GetAlertTarget(_ context.Context, _ string) repository.AlertTarget {
+	return s.target
+}
+
+func (s *stubEventsStore) ListOpenFingerprints(_ context.Context, _ string) ([]string, error) {
+	return nil, nil
 }
 
 func (s *stubEventsStore) ListLogs(_ context.Context, _ repository.LogsFilter) ([]repository.LogRecord, error) {
@@ -43,7 +51,7 @@ func (s *stubEventsStore) ListIncidents(_ context.Context, _ repository.Incident
 	return nil, nil
 }
 
-func (s *stubEventsStore) GetIncidentByID(_ context.Context, _ string) (*repository.IncidentRecord, error) {
+func (s *stubEventsStore) GetIncidentByIDForUser(_ context.Context, _, _ string) (*repository.IncidentRecord, error) {
 	return nil, nil
 }
 
@@ -55,31 +63,44 @@ func (s *stubEventsStore) DeleteSolvedIncidentsOlderThan(_ context.Context, _ ti
 	return 0, nil
 }
 
-type stubAlertSender struct {
-	messages chan string
+type sentAlert struct {
+	targetURL string
+	userID    string
+	message   string
 }
 
-func (s *stubAlertSender) SendAlert(_ context.Context, _, message string) error {
-	s.messages <- message
+type stubAlertSender struct {
+	alerts chan sentAlert
+}
+
+func (s *stubAlertSender) SendAlertTo(_ context.Context, targetURL, userID, message string) error {
+	s.alerts <- sentAlert{targetURL: targetURL, userID: userID, message: message}
 	return nil
 }
 
 func TestEventsServiceNotifiesOnlyOnStateTransitions(t *testing.T) {
 	store := &stubEventsStore{
-		serverName: "prod-api-01",
-		upsertRes:  &repository.IncidentUpsertResult{ID: "inc-1", Status: "open", Created: true},
+		target: repository.AlertTarget{
+			ServerName:        "prod-api-01",
+			DiscordWebhookURL: "https://discord.com/api/webhooks/1/abc",
+			DiscordUserID:     "777",
+		},
+		upsertRes: &repository.IncidentUpsertResult{ID: "inc-1", Status: "open", Created: true},
 	}
-	alerts := &stubAlertSender{messages: make(chan string, 4)}
+	alerts := &stubAlertSender{alerts: make(chan sentAlert, 4)}
 	svc := NewEventsService(store, alerts)
 
-	// New incident -> fires [OPEN] alert.
+	// New incident -> fires [OPEN] alert to server owner's webhook.
 	if _, err := svc.StoreIncident(context.Background(), "srv-1", "CPUHigh", "High", "CPUHigh", time.Now().UTC(), nil); err != nil {
 		t.Fatalf("StoreIncident: %v", err)
 	}
 	select {
-	case msg := <-alerts.messages:
-		if !strings.Contains(msg, "[OPEN]") || !strings.Contains(msg, "prod-api-01") || !strings.Contains(msg, "CPUHigh") {
-			t.Fatalf("unexpected open alert: %q", msg)
+	case got := <-alerts.alerts:
+		if got.targetURL != "https://discord.com/api/webhooks/1/abc" || got.userID != "777" {
+			t.Fatalf("unexpected alert target: %+v", got)
+		}
+		if !strings.Contains(got.message, "[OPEN]") || !strings.Contains(got.message, "prod-api-01") || !strings.Contains(got.message, "CPUHigh") {
+			t.Fatalf("unexpected open alert: %q", got.message)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for open alert")
@@ -91,8 +112,8 @@ func TestEventsServiceNotifiesOnlyOnStateTransitions(t *testing.T) {
 		t.Fatalf("StoreIncident dedupe: %v", err)
 	}
 	select {
-	case msg := <-alerts.messages:
-		t.Fatalf("unexpected alert on deduplicated incident: %q", msg)
+	case got := <-alerts.alerts:
+		t.Fatalf("unexpected alert on deduplicated incident: %+v", got)
 	case <-time.After(50 * time.Millisecond):
 	}
 
@@ -110,9 +131,9 @@ func TestEventsServiceNotifiesOnlyOnStateTransitions(t *testing.T) {
 		t.Fatalf("ResolveIncidentByFingerprint = (%v, %v), want (true, nil)", resolved, err)
 	}
 	select {
-	case msg := <-alerts.messages:
-		if !strings.Contains(msg, "[RESOLVED]") || !strings.Contains(msg, "prod-api-01") {
-			t.Fatalf("unexpected resolved alert: %q", msg)
+	case got := <-alerts.alerts:
+		if !strings.Contains(got.message, "[RESOLVED]") || !strings.Contains(got.message, "prod-api-01") {
+			t.Fatalf("unexpected resolved alert: %q", got.message)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for resolved alert")
@@ -120,13 +141,13 @@ func TestEventsServiceNotifiesOnlyOnStateTransitions(t *testing.T) {
 
 	// Already resolved -> no alert.
 	store.resolveInc = nil
-	resolved, err = svc.ResolveIncidentByID(context.Background(), "inc-1")
+	resolved, err = svc.ResolveIncidentByIDForUser(context.Background(), "inc-1", "usr-1")
 	if err != nil || resolved {
-		t.Fatalf("ResolveIncidentByID = (%v, %v), want (false, nil)", resolved, err)
+		t.Fatalf("ResolveIncidentByIDForUser = (%v, %v), want (false, nil)", resolved, err)
 	}
 	select {
-	case msg := <-alerts.messages:
-		t.Fatalf("unexpected alert when nothing resolved: %q", msg)
+	case got := <-alerts.alerts:
+		t.Fatalf("unexpected alert when nothing resolved: %+v", got)
 	case <-time.After(50 * time.Millisecond):
 	}
 }

@@ -46,7 +46,7 @@ func TestSendMetrics(t *testing.T) {
 
 	metrics := collector.Metrics{}
 
-	err := client.SendMetrics(context.Background(), metrics)
+	_, err := client.SendMetrics(context.Background(), metrics)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -138,7 +138,7 @@ func TestRetriesOnServerErrorAndTrimsTrailingSlash(t *testing.T) {
 	defer server.Close()
 
 	client := New(server.URL+"/", "token")
-	if err := client.SendMetrics(context.Background(), collector.Metrics{}); err != nil {
+	if _, err := client.SendMetrics(context.Background(), collector.Metrics{}); err != nil {
 		t.Fatalf("expected retry to succeed, got: %v", err)
 	}
 	if attempts != 2 {
@@ -155,10 +155,35 @@ func TestDoesNotRetryOnClientError(t *testing.T) {
 	defer server.Close()
 
 	client := New(server.URL, "token")
-	if err := client.SendMetrics(context.Background(), collector.Metrics{}); err == nil {
+	if _, err := client.SendMetrics(context.Background(), collector.Metrics{}); err == nil {
 		t.Fatal("expected error for 401")
 	}
 	if attempts != 1 {
 		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+}
+
+func TestGetConfig(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/config" || r.Method != http.MethodGet {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(AgentConfig{
+			ServerID:          "srv-1",
+			ConfigVersion:     3,
+			ScrapeIntervalSec: 15,
+			CPUMax:            80,
+			OpenFingerprints:  []string{"CPUHigh"},
+		})
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "token")
+	cfg, err := client.GetConfig(context.Background())
+	if err != nil {
+		t.Fatalf("GetConfig: %v", err)
+	}
+	if cfg.ConfigVersion != 3 || cfg.ScrapeIntervalSec != 15 || len(cfg.OpenFingerprints) != 1 {
+		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

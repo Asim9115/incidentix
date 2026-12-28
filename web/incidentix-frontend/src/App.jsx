@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { ErrorBanner } from './components/common/ErrorBanner'
 import { Sidebar } from './components/layout/Sidebar'
@@ -8,15 +8,21 @@ import { LogsPage } from './pages/LogsPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ServersPage } from './pages/ServersPage'
+import { SettingsPage } from './pages/SettingsPage'
 import {
-  clearAdminToken,
-  getAdminToken,
+  clearSessionToken,
+  getSessionToken,
   incidentixApi,
-  setAdminToken,
+  setSessionToken,
+  useGetAuthOptionsQuery,
   useGetIncidentsQuery,
   useGetLogsQuery,
+  useGetMeQuery,
   useGetMetricsQuery,
   useGetServersQuery,
+  useLoginMutation,
+  useLogoutMutation,
+  useSignupMutation,
 } from './store/api/incidentixApi'
 import {
   setActiveTab,
@@ -25,16 +31,65 @@ import {
   setSelectedServerId,
 } from './store/slices/consoleSlice'
 
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+)
+
 const EMPTY_LIST = []
 
-function AdminTokenGate({ onSubmit }) {
-  const [value, setValue] = useState('')
+const TAB_PATHS = {
+  overview: '/',
+  servers: '/servers',
+  metrics: '/metrics',
+  logs: '/logs',
+  incidents: '/incidents',
+  settings: '/settings',
+  admin: '/admin',
+}
 
-  const handleSubmit = (e) => {
+function tabFromPath(pathname) {
+  const clean = String(pathname || '/').replace(/\/+$/, '') || '/'
+  for (const [tab, path] of Object.entries(TAB_PATHS)) {
+    if (path === clean) return tab
+  }
+  return 'overview'
+}
+
+function AuthScreen({ onAuthenticated }) {
+  const [mode, setMode] = useState('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+
+  const authOptionsQuery = useGetAuthOptionsQuery()
+  const signupEnabled = Boolean(authOptionsQuery.data?.signup_enabled)
+
+  useEffect(() => {
+    if (!signupEnabled && mode === 'signup') {
+      setMode('login')
+    }
+  }, [signupEnabled, mode])
+
+  const [login, { isLoading: isLoggingIn, error: loginError }] = useLoginMutation()
+  const [signup, { isLoading: isSigningUp, error: signupError }] = useSignupMutation()
+
+  const activeMode = signupEnabled ? mode : 'login'
+  const isBusy = isLoggingIn || isSigningUp
+  const error = activeMode === 'login' ? loginError : signupError
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    const trimmed = value.trim()
-    if (!trimmed) return
-    onSubmit(trimmed)
+    try {
+      const res =
+        activeMode === 'login'
+          ? await login({ email: email.trim(), password }).unwrap()
+          : await signup({ email: email.trim(), password, name: name.trim() }).unwrap()
+      if (res?.token) {
+        onAuthenticated(res.token, res.user)
+      }
+    } catch {
+      // Handled via RTK error
+    }
   }
 
   return (
@@ -52,36 +107,97 @@ function AdminTokenGate({ onSubmit }) {
               Incidentix
             </h1>
             <p className="font-mono text-[11px] text-fg-muted">
-              Admin authentication
+              {activeMode === 'login' ? 'Sign in to console' : 'Create an account'}
             </p>
           </div>
         </div>
 
-        <p className="mt-4 text-xs leading-relaxed text-fg-secondary">
-          Enter your admin API key or admin token to access the console. It is stored only in this browser&apos;s local storage and sent via Bearer auth.
-        </p>
+        {signupEnabled ? (
+          <div role="tablist" aria-label="Authentication mode" className="mt-4 grid grid-cols-2 gap-1 rounded-sm border border-line bg-surface-inset p-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'login'}
+              onClick={() => setMode('login')}
+              className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+                activeMode === 'login' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'signup'}
+              onClick={() => setMode('signup')}
+              className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+                activeMode === 'signup' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+          {activeMode === 'signup' ? (
+            <div>
+              <label htmlFor="auth-name" className="block font-mono text-[10px] uppercase tracking-wider text-fg-muted">
+                Name
+              </label>
+              <input
+                id="auth-name"
+                type="text"
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your name"
+                className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
+              />
+            </div>
+          ) : null}
+
           <div>
-            <label htmlFor="admin-token-input" className="sr-only">
-              Admin API key or token
+            <label htmlFor="auth-email" className="block font-mono text-[10px] uppercase tracking-wider text-fg-muted">
+              Email
             </label>
             <input
-              id="admin-token-input"
-              type="password"
-              autoComplete="current-password"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder="ADMIN_API_KEY or admin token"
-              className="w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
+              id="auth-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
             />
           </div>
+
+          <div>
+            <label htmlFor="auth-password" className="block font-mono text-[10px] uppercase tracking-wider text-fg-muted">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              type="password"
+              required
+              minLength={8}
+              autoComplete={activeMode === 'login' ? 'current-password' : 'new-password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimum 8 characters"
+              className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
+            />
+          </div>
+
+          {error ? <ErrorBanner error={error} /> : null}
+
           <button
             type="submit"
-            disabled={!value.trim()}
+            disabled={isBusy || !email.trim() || password.length < 8}
             className="w-full rounded-sm bg-zinc-100 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
-            Connect
+            {isBusy ? 'Please wait…' : activeMode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
       </div>
@@ -91,10 +207,28 @@ function AdminTokenGate({ onSubmit }) {
 
 export function App() {
   const dispatch = useDispatch()
-  const [token, setToken] = useState(() => getAdminToken())
+  const [token, setToken] = useState(() => getSessionToken())
+  const [hasRoutedLogin, setHasRoutedLogin] = useState(false)
   const { activeTab, selectedServerId, pollIntervalMs, queryLimit } = useSelector(
     (state) => state.console,
   )
+
+  const navigateTab = useCallback(
+    (tab, replace = false) => {
+      dispatch(setActiveTab(tab))
+      const targetPath = TAB_PATHS[tab] || '/'
+      if (window.location.pathname !== targetPath) {
+        if (replace) {
+          window.history.replaceState(null, '', targetPath)
+        } else {
+          window.history.pushState(null, '', targetPath)
+        }
+      }
+    },
+    [dispatch],
+  )
+
+  const [logoutMutation] = useLogoutMutation()
 
   const serverParam = selectedServerId === 'all' ? '' : selectedServerId
   const queryOptions = {
@@ -102,6 +236,7 @@ export function App() {
     skip: !token,
   }
 
+  const meQuery = useGetMeQuery(undefined, { skip: !token })
   const serversQuery = useGetServersQuery(undefined, queryOptions)
   const metricsQuery = useGetMetricsQuery(
     { serverId: serverParam, limit: queryLimit },
@@ -152,13 +287,69 @@ export function App() {
 
   const handleRefresh = useCallback(() => {
     if (!token) return
+    meQuery.refetch()
     serversQuery.refetch()
     metricsQuery.refetch()
     logsQuery.refetch()
     incidentsQuery.refetch()
-  }, [token, serversQuery, metricsQuery, logsQuery, incidentsQuery])
+  }, [token, meQuery, serversQuery, metricsQuery, logsQuery, incidentsQuery])
 
-  // Keyboard shortcuts: 'r' to refresh, '/' to focus page search input.
+  const handleAuthenticated = (nextToken, user) => {
+    setSessionToken(nextToken)
+    setToken(nextToken)
+    dispatch(incidentixApi.util.resetApiState())
+    setHasRoutedLogin(true)
+    if (user?.role === 'admin') {
+      navigateTab('admin', true)
+    } else {
+      navigateTab('overview', true)
+    }
+  }
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      if (token) {
+        await logoutMutation().unwrap()
+      }
+    } catch {
+      // Clear local session regardless
+    }
+    clearSessionToken()
+    setToken('')
+    setHasRoutedLogin(false)
+    navigateTab('overview', true)
+    dispatch(incidentixApi.util.resetApiState())
+  }, [token, logoutMutation, navigateTab, dispatch])
+
+  useEffect(() => {
+    if (!token) return undefined
+    const initialTab = tabFromPath(window.location.pathname)
+    if (initialTab !== activeTab) {
+      dispatch(setActiveTab(initialTab))
+    }
+    const onPopState = () => {
+      dispatch(setActiveTab(tabFromPath(window.location.pathname)))
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [token, dispatch]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Hide /admin URL from non-admin users and route admin login to /admin.
+  useEffect(() => {
+    if (!token || !meQuery.data) return
+    const isAdmin = meQuery.data.role === 'admin'
+    if (!isAdmin && (activeTab === 'admin' || window.location.pathname === '/admin')) {
+      navigateTab('overview', true)
+      return
+    }
+    if (!hasRoutedLogin) {
+      setHasRoutedLogin(true)
+      if (isAdmin && window.location.pathname === '/') {
+        navigateTab('admin', true)
+      }
+    }
+  }, [token, meQuery.data, activeTab, hasRoutedLogin, navigateTab])
+
   useEffect(() => {
     if (!token) return undefined
     const onKeyDown = (e) => {
@@ -180,20 +371,25 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [token, handleRefresh])
 
-  const handleSetToken = (nextToken) => {
-    setAdminToken(nextToken)
-    setToken(nextToken)
-    dispatch(incidentixApi.util.resetApiState())
-  }
+  const primaryError =
+    meQuery.error ||
+    serversQuery.error ||
+    metricsQuery.error ||
+    logsQuery.error ||
+    incidentsQuery.error
 
-  const handleSignOut = () => {
-    clearAdminToken()
-    setToken('')
-    dispatch(incidentixApi.util.resetApiState())
-  }
+  useEffect(() => {
+    if (token && primaryError?.status === 401) {
+      clearSessionToken()
+      setToken('')
+      setHasRoutedLogin(false)
+      navigateTab('overview', true)
+      dispatch(incidentixApi.util.resetApiState())
+    }
+  }, [token, primaryError, navigateTab, dispatch])
 
   if (!token) {
-    return <AdminTokenGate onSubmit={handleSetToken} />
+    return <AuthScreen onAuthenticated={handleAuthenticated} />
   }
 
   const isFetching =
@@ -201,14 +397,6 @@ export function App() {
     metricsQuery.isFetching ||
     logsQuery.isFetching ||
     incidentsQuery.isFetching
-
-  const primaryError =
-    serversQuery.error ||
-    metricsQuery.error ||
-    logsQuery.error ||
-    incidentsQuery.error
-
-  const isUnauthorized = primaryError?.status === 401
 
   const apiConnected =
     !serversQuery.isError &&
@@ -245,11 +433,12 @@ export function App() {
 
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={(tab) => dispatch(setActiveTab(tab))}
+        onSelectTab={(tab) => navigateTab(tab)}
         counts={counts}
         openIncidentCount={openIncidentCount}
         apiConnected={apiConnected}
         isFetching={isFetching}
+        user={meQuery.data}
         onSignOut={handleSignOut}
       />
 
@@ -270,17 +459,8 @@ export function App() {
 
         <main id="main-content" tabIndex={-1} className="flex-1 p-5 lg:p-6 focus:outline-none">
           {primaryError ? (
-            <div className="mb-5 space-y-2">
+            <div className="mb-5">
               <ErrorBanner error={primaryError} onRetry={handleRefresh} />
-              {isUnauthorized ? (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="rounded border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-[11px] text-fg-secondary hover:text-fg cursor-pointer"
-                >
-                  Re-enter Admin Token
-                </button>
-              ) : null}
             </div>
           ) : null}
 
@@ -291,7 +471,7 @@ export function App() {
               logs={filteredLogs}
               incidents={filteredIncidents}
               selectedServerId={selectedServerId}
-              onNavigate={(tab) => dispatch(setActiveTab(tab))}
+              onNavigate={(tab) => navigateTab(tab)}
               onSelectServer={(id) => dispatch(setSelectedServerId(id))}
             />
           ) : null}
@@ -303,7 +483,7 @@ export function App() {
               incidents={allIncidents}
               onInspectServer={(id) => {
                 dispatch(setSelectedServerId(id))
-                dispatch(setActiveTab('metrics'))
+                navigateTab('metrics')
               }}
             />
           ) : null}
@@ -318,6 +498,20 @@ export function App() {
 
           {activeTab === 'incidents' ? (
             <IncidentsPage servers={servers} incidents={filteredIncidents} />
+          ) : null}
+
+          {activeTab === 'settings' ? (
+            <SettingsPage user={meQuery.data} />
+          ) : null}
+
+          {activeTab === 'admin' && meQuery.data?.role === 'admin' ? (
+            <Suspense
+              fallback={
+                <div className="font-mono text-xs text-fg-muted">Loading…</div>
+              }
+            >
+              <AdminPage currentUser={meQuery.data} />
+            </Suspense>
           ) : null}
         </main>
       </div>

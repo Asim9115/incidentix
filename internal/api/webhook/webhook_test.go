@@ -62,6 +62,32 @@ func TestSendAlertDisabledNoop(t *testing.T) {
 	}
 }
 
+func TestValidateDiscordWebhookURL(t *testing.T) {
+	valid := []string{
+		"",
+		"https://discord.com/api/webhooks/12345/abcdef",
+		"https://discordapp.com/api/webhooks/12345/abcdef",
+	}
+	for _, u := range valid {
+		if _, err := ValidateDiscordWebhookURL(u); err != nil {
+			t.Fatalf("ValidateDiscordWebhookURL(%q) unexpected err: %v", u, err)
+		}
+	}
+
+	invalid := []string{
+		"http://discord.com/api/webhooks/123/abc",
+		"https://169.254.169.254/latest/meta-data",
+		"https://evil.com/api/webhooks/123/abc",
+		"https://discord.com:8443/api/webhooks/123/abc",
+		"https://discord.com/users/@me",
+	}
+	for _, u := range invalid {
+		if _, err := ValidateDiscordWebhookURL(u); err == nil {
+			t.Fatalf("ValidateDiscordWebhookURL(%q) expected error, got nil", u)
+		}
+	}
+}
+
 func Test_Webhook(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live discord webhook test in short mode")

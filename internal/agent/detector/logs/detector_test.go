@@ -22,6 +22,7 @@ func TestEngine(t *testing.T) {
 	threshold := Threshold{
 		ClientErrorMax: 5,
 		ServerErrorMax: 3,
+		Window:         10 * time.Minute,
 	}
 	detector := New(threshold)
 	incidents := detector.EvaluateLogs(fakeLogs)
@@ -39,10 +40,23 @@ func TestEngine(t *testing.T) {
 }
 
 func TestEngineShortWindow(t *testing.T) {
-	detector := New(Threshold{ClientErrorMax: 5, ServerErrorMax: 3})
+	detector := New(Threshold{ClientErrorMax: 5, ServerErrorMax: 3, Window: 10 * time.Minute})
 	incidents := detector.EvaluateLogs(fakeLogs[:3])
 	if len(incidents) != 0 {
 		t.Errorf("expected no incidents for a short window, got %d", len(incidents))
+	}
+}
+
+func TestEngineExpiresOldLogs(t *testing.T) {
+	detector := New(Threshold{ClientErrorMax: 2, ServerErrorMax: 2, Window: 2 * time.Minute})
+	oldLogs := []applogs.LogEvent{
+		{Timestamp: time.Now().Add(-5 * time.Minute), StatusCode: 500, Service: "api", Message: "old 1"},
+		{Timestamp: time.Now().Add(-4 * time.Minute), StatusCode: 500, Service: "api", Message: "old 2"},
+		{Timestamp: time.Now().Add(-30 * time.Second), StatusCode: 500, Service: "api", Message: "recent"},
+	}
+	incidents := detector.EvaluateLogs(oldLogs)
+	if len(incidents) != 0 {
+		t.Fatalf("expected old logs outside window to be ignored, got %+v", incidents)
 	}
 }
 
