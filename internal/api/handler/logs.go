@@ -84,6 +84,7 @@ func (h *Handler) ListLogs(c *gin.Context) {
 	}
 
 	logs, err := h.events.ListLogs(c.Request.Context(), repository.LogsFilter{
+		UserID:   c.GetString(middleware.UserID),
 		ServerID: c.Query("server_id"),
 		Severity: c.Query("severity"),
 		Service:  c.Query("service"),

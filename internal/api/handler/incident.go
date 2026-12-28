@@ -18,6 +18,7 @@ func (h *Handler) ListIncidents(c *gin.Context) {
 	}
 
 	incidents, err := h.events.ListIncidents(c.Request.Context(), repository.IncidentsFilter{
+		UserID:   c.GetString(middleware.UserID),
 		ServerID: c.Query("server_id"),
 		Status:   status,
 		Severity: c.Query("severity"),
@@ -38,7 +39,8 @@ func (h *Handler) GetIncidentByID(c *gin.Context) {
 		return
 	}
 
-	incident, err := h.events.GetIncidentByID(c.Request.Context(), id)
+	userID := c.GetString(middleware.UserID)
+	incident, err := h.events.GetIncidentByIDForUser(c.Request.Context(), id, userID)
 	if err != nil {
 		log.Printf("get incident failed (id=%s): %v", id, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
@@ -58,7 +60,8 @@ func (h *Handler) ResolveIncidentByID(c *gin.Context) {
 		return
 	}
 
-	resolved, err := h.events.ResolveIncidentByID(c.Request.Context(), id)
+	userID := c.GetString(middleware.UserID)
+	resolved, err := h.events.ResolveIncidentByIDForUser(c.Request.Context(), id, userID)
 	if err != nil {
 		log.Printf("resolve incident by id failed (id=%s): %v", id, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})

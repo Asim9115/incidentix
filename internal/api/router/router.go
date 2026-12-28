@@ -28,32 +28,50 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	erepo := repository.NewEventsRepo(db)
 	wh := webhook.New(cfg.DISCORD_WEBHOOK_URL, cfg.DISCORD_USER_ID)
 	events := service.NewEventsService(erepo, wh)
-	adminRepo := repository.NewAdminRepo(db)
+	urepo := repository.NewUserRepo(db)
+	auth := service.NewAuthService(urepo, wh)
 
-	h := handler.New(metrics, servers, events, db, cfg.HEARTBEAT_TIMEOUT)
+	h := handler.New(auth, metrics, servers, events, db, cfg.HEARTBEAT_TIMEOUT)
 
 	r.GET("/healthz", h.Healthz)
 	r.GET("/readyz", h.Readyz)
 
+	authPublic := r.Group("/v1/auth")
+	authPublic.Use(middleware.RateLimit(5, 10), middleware.MaxBodySize(defaultBodyLimit))
+	{
+		authPublic.POST("/signup", h.Signup)
+		authPublic.POST("/login", h.Login)
+	}
+
 	agent := r.Group("/")
 	agent.Use(middleware.RateLimit(20, 60), middleware.ApiKeyAuth(srepo))
 	{
+		agent.GET("/v1/agents/config", h.GetAgentConfig)
 		agent.POST("/v1/agents/metrics", middleware.MaxBodySize(defaultBodyLimit), h.HandleHeartBeats)
 		agent.POST("/v1/agents/logs", middleware.MaxBodySize(defaultBodyLimit), h.HandleLogs)
 		agent.POST("/v1/incidents", middleware.MaxBodySize(incidentBodyLimit), h.HandleIncidents)
 		agent.POST("/v1/incidents/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncident)
 	}
 
-	admin := r.Group("/")
-	admin.Use(middleware.RateLimit(10, 30), middleware.AdminMiddleware(adminRepo, cfg.ADMIN_API_KEY))
+	user := r.Group("/")
+	user.Use(middleware.RateLimit(10, 30), middleware.UserAuth(urepo))
 	{
-		admin.GET("/v1/servers", h.ListServers)
-		admin.POST("/v1/agents/server", middleware.MaxBodySize(defaultBodyLimit), h.RegisterServer)
-		admin.GET("/v1/metrics", h.ListMetrics)
-		admin.GET("/v1/logs", h.ListLogs)
-		admin.GET("/v1/incidents", h.ListIncidents)
-		admin.GET("/v1/incidents/:id", h.GetIncidentByID)
-		admin.POST("/v1/incidents/:id/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncidentByID)
+		user.POST("/v1/auth/logout", h.Logout)
+		user.GET("/v1/auth/me", h.GetMe)
+		user.PATCH("/v1/auth/me", middleware.MaxBodySize(defaultBodyLimit), h.UpdateMe)
+		user.POST("/v1/auth/test-webhook", h.TestWebhook)
+
+		user.GET("/v1/servers", h.ListServers)
+		user.POST("/v1/agents/server", middleware.MaxBodySize(defaultBodyLimit), h.RegisterServer)
+		user.PATCH("/v1/servers/:id/config", middleware.MaxBodySize(defaultBodyLimit), h.UpdateServerConfig)
+		user.POST("/v1/servers/:id/rotate-token", middleware.MaxBodySize(defaultBodyLimit), h.RotateServerToken)
+		user.DELETE("/v1/servers/:id", h.DeleteServer)
+
+		user.GET("/v1/metrics", h.ListMetrics)
+		user.GET("/v1/logs", h.ListLogs)
+		user.GET("/v1/incidents", h.ListIncidents)
+		user.GET("/v1/incidents/:id", h.GetIncidentByID)
+		user.POST("/v1/incidents/:id/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncidentByID)
 	}
 
 	return r

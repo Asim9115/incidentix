@@ -23,7 +23,7 @@ func (p stubPinger) Ping(_ context.Context) error {
 func TestHealthAndReadyEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	h := New(nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
 	r := gin.New()
 	r.GET("/healthz", h.Healthz)
 	r.GET("/readyz", h.Readyz)
@@ -40,7 +40,7 @@ func TestHealthAndReadyEndpoints(t *testing.T) {
 		t.Fatalf("/readyz status = %d, want 200", w.Code)
 	}
 
-	hDown := New(nil, nil, nil, stubPinger{err: errors.New("db down")}, time.Minute)
+	hDown := New(nil, nil, nil, nil, stubPinger{err: errors.New("db down")}, time.Minute)
 	rDown := gin.New()
 	rDown.GET("/readyz", hDown.Readyz)
 	w = httptest.NewRecorder()
@@ -52,7 +52,7 @@ func TestHealthAndReadyEndpoints(t *testing.T) {
 
 func TestRegisterServerRejectsEmptyName(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := New(nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
 	r := gin.New()
 	r.POST("/v1/agents/server", h.RegisterServer)
 
@@ -67,7 +67,7 @@ func TestRegisterServerRejectsEmptyName(t *testing.T) {
 
 func TestHandleHeartBeatsRejectsOutOfRangeMetric(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := New(nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
 	r := gin.New()
 	r.POST("/v1/agents/metrics", h.HandleHeartBeats)
 

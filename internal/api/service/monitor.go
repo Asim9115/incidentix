@@ -72,8 +72,8 @@ type RetentionConfig struct {
 	IncidentsDays int
 }
 
-// RunRetention periodically deletes expired metrics, logs, and solved incidents in batches.
-func RunRetention(ctx context.Context, metrics *MetricsService, events *EventsService, cfg RetentionConfig, interval time.Duration) {
+// RunRetention periodically deletes expired metrics, logs, solved incidents, and expired user sessions.
+func RunRetention(ctx context.Context, metrics *MetricsService, events *EventsService, auth *AuthService, cfg RetentionConfig, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Hour
 	}
@@ -86,13 +86,21 @@ func RunRetention(ctx context.Context, metrics *MetricsService, events *EventsSe
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runRetentionOnce(ctx, metrics, events, cfg)
+			runRetentionOnce(ctx, metrics, events, auth, cfg)
 		}
 	}
 }
 
-func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *EventsService, cfg RetentionConfig) {
+func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *EventsService, auth *AuthService, cfg RetentionConfig) {
 	now := time.Now().UTC()
+
+	if auth != nil {
+		if n, err := auth.DeleteExpiredSessions(ctx); err != nil {
+			log.Printf("retention delete failed (user_sessions): %v", err)
+		} else if n > 0 {
+			log.Printf("retention deleted %d expired session rows", n)
+		}
+	}
 
 	if cfg.MetricsDays > 0 {
 		cutoff := now.AddDate(0, 0, -cfg.MetricsDays)

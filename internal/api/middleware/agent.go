@@ -12,6 +12,7 @@ import (
 
 const ServerID = "server_id"
 const ServerToken = "server"
+const ServerRecord = "server_record"
 
 type serverLookup interface {
 	GetServerByToken(ctx context.Context, token string) (*repository.Server, error)
@@ -51,6 +52,7 @@ func ApiKeyAuth(repos serverLookup) gin.HandlerFunc {
 		}
 
 		c.Set(ServerID, server.ID)
+		c.Set(ServerRecord, server)
 		c.Next()
 	}
 }

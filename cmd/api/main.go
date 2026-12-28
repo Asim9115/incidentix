@@ -63,9 +63,11 @@ func run() error {
 	erepo := repository.NewEventsRepo(db)
 	wh := webhook.New(cfg.DISCORD_WEBHOOK_URL, cfg.DISCORD_USER_ID)
 	eventsSvc := service.NewEventsService(erepo, wh)
+	urepo := repository.NewUserRepo(db)
+	authSvc := service.NewAuthService(urepo, wh)
 
 	go service.RunHeartbeatMonitor(ctx, serversSvc, eventsSvc, cfg.HEARTBEAT_TIMEOUT, 30*time.Second)
-	go service.RunRetention(ctx, metricsSvc, eventsSvc, service.RetentionConfig{
+	go service.RunRetention(ctx, metricsSvc, eventsSvc, authSvc, service.RetentionConfig{
 		MetricsDays:   cfg.RETENTION_METRICS_DAYS,
 		LogsDays:      cfg.RETENTION_LOGS_DAYS,
 		IncidentsDays: cfg.RETENTION_INCIDENTS_DAYS,

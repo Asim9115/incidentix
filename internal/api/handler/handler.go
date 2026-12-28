@@ -15,6 +15,7 @@ type pinger interface {
 }
 
 type Handler struct {
+	auth             *service.AuthService
 	metrics          *service.MetricsService
 	servers          *service.ServersService
 	events           *service.EventsService
@@ -22,11 +23,12 @@ type Handler struct {
 	heartbeatTimeout time.Duration
 }
 
-func New(metrics *service.MetricsService, servers *service.ServersService, events *service.EventsService, db pinger, heartbeatTimeout time.Duration) *Handler {
+func New(auth *service.AuthService, metrics *service.MetricsService, servers *service.ServersService, events *service.EventsService, db pinger, heartbeatTimeout time.Duration) *Handler {
 	if heartbeatTimeout <= 0 {
 		heartbeatTimeout = 90 * time.Second
 	}
 	return &Handler{
+		auth:             auth,
 		metrics:          metrics,
 		servers:          servers,
 		events:           events,

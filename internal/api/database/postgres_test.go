@@ -60,7 +60,7 @@ func TestMigrationsManifest(t *testing.T) {
 		v = next
 	}
 
-	want := []uint{1, 2, 3, 4, 5}
+	want := []uint{1, 2, 3, 4, 5, 6}
 	if len(versions) != len(want) {
 		t.Fatalf("migrations = %v, want %v", versions, want)
 	}

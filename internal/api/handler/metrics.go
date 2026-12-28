@@ -74,14 +74,18 @@ func (h *Handler) HandleHeartBeats(c *gin.Context) {
 		return
 	}
 
-	if err := h.servers.TouchLastSeen(ctx, serverID); err != nil {
+	cfgVersion, err := h.servers.TouchLastSeen(ctx, serverID, int64(m.Memory.Total), int64(m.Disk.Total))
+	if err != nil {
 		log.Printf("touch last_seen_at failed (server=%s): %v", serverID, err)
 	}
 	if _, err := h.events.ResolveIncidentByFingerprint(ctx, serverID, HostUnreachableFingerprint); err != nil {
 		log.Printf("resolve HOST_UNREACHABLE failed (server=%s): %v", serverID, err)
 	}
 
-	c.JSON(http.StatusAccepted, "stored")
+	c.JSON(http.StatusAccepted, gin.H{
+		"status":         "stored",
+		"config_version": cfgVersion,
+	})
 }
 
 func (h *Handler) ListMetrics(c *gin.Context) {
@@ -97,6 +101,7 @@ func (h *Handler) ListMetrics(c *gin.Context) {
 	}
 
 	metrics, err := h.metrics.List(c.Request.Context(), repository.MetricsFilter{
+		UserID:   c.GetString(middleware.UserID),
 		ServerID: c.Query("server_id"),
 		From:     from,
 		To:       to,
