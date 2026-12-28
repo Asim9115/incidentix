@@ -194,6 +194,23 @@ func (r *EventsRepo) ResolveIncidentByIDForUser(ctx context.Context, id, userID 
 	return &inc, nil
 }
 
+func (r *EventsRepo) ResolveIncidentByID(ctx context.Context, id string) (*IncidentRecord, error) {
+	var inc IncidentRecord
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE incidents
+		SET status = 'solved', resolved_at = NOW(), last_seen_at = NOW()
+		WHERE id = $1 AND status <> 'solved'
+		RETURNING id, server_id, type, severity, COALESCE(fingerprint, ''), resolved_at
+	`, id).Scan(&inc.ID, &inc.ServerID, &inc.Type, &inc.Severity, &inc.Fingerprint, &inc.ResolvedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &inc, nil
+}
+
 func (r *EventsRepo) ListLogs(ctx context.Context, f LogsFilter) ([]LogRecord, error) {
 	var conds []string
 	var args []any

@@ -15,6 +15,8 @@ type Config struct {
 	LISTEN_ADDR              string
 	GIN_MODE                 string
 	ADMIN_API_KEY            string
+	ADMIN_EMAIL              string
+	ALLOW_SIGNUP             bool
 	CORS_ALLOWED_ORIGINS     []string
 	HEARTBEAT_TIMEOUT        time.Duration
 	RETENTION_METRICS_DAYS   int
@@ -56,6 +58,8 @@ func Load() (*Config, error) {
 		LISTEN_ADDR:              listenAddr,
 		GIN_MODE:                 ginMode,
 		ADMIN_API_KEY:            strings.TrimSpace(os.Getenv("ADMIN_API_KEY")),
+		ADMIN_EMAIL:              strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_EMAIL"))),
+		ALLOW_SIGNUP:             getBool("ALLOW_SIGNUP", false),
 		CORS_ALLOWED_ORIGINS:     getCSV("CORS_ALLOWED_ORIGINS", []string{"https://incidentix.vercel.app"}),
 		HEARTBEAT_TIMEOUT:        getDuration("HEARTBEAT_TIMEOUT", 90*time.Second),
 		RETENTION_METRICS_DAYS:   getInt("RETENTION_METRICS_DAYS", 14),
@@ -107,4 +111,16 @@ func getDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+func getBool(key string, fallback bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return fallback
+	}
+	return b
 }

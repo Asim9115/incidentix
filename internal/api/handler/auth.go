@@ -29,7 +29,18 @@ type UpdateProfileRequest struct {
 	DiscordWebhookURL string `json:"discord_webhook_url"`
 }
 
+func (h *Handler) GetAuthOptions(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"signup_enabled": h.allowSignup,
+	})
+}
+
 func (h *Handler) Signup(c *gin.Context) {
+	if !h.allowSignup {
+		c.JSON(http.StatusForbidden, gin.H{"error": "public signup is disabled"})
+		return
+	}
+
 	var req SignupRequest
 	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})

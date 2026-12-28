@@ -1,0 +1,6 @@
+ALTER TABLE IF EXISTS users
+ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+
+ALTER TABLE IF EXISTS users
+DROP CONSTRAINT IF EXISTS check_users_role,
+ADD CONSTRAINT check_users_role CHECK (role IN ('user', 'admin'));

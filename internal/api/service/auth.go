@@ -27,6 +27,7 @@ type userStore interface {
 	GetUserByEmail(ctx context.Context, email string) (*repository.User, error)
 	GetUserByID(ctx context.Context, id string) (*repository.User, error)
 	UpdateUserProfile(ctx context.Context, id, name, discordUserID, discordWebhookURL string) (*repository.User, error)
+	SetUserRole(ctx context.Context, id, role string) error
 	CreateSession(ctx context.Context, id, userID, tokenHash string, expiresAt time.Time) error
 	DeleteSessionByToken(ctx context.Context, rawToken string) error
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
@@ -38,18 +39,54 @@ type AuthResult struct {
 }
 
 type AuthService struct {
-	repo     userStore
-	notifier *webhook.Webhook
+	repo       userStore
+	notifier   *webhook.Webhook
+	adminEmail string
 }
 
-func NewAuthService(repo userStore, notifier *webhook.Webhook) *AuthService {
+func NewAuthService(repo userStore, notifier *webhook.Webhook, adminEmail ...string) *AuthService {
+	admin := ""
+	if len(adminEmail) > 0 {
+		admin = strings.ToLower(strings.TrimSpace(adminEmail[0]))
+	}
 	return &AuthService{
-		repo:     repo,
-		notifier: notifier,
+		repo:       repo,
+		notifier:   notifier,
+		adminEmail: admin,
 	}
 }
 
 func (s *AuthService) Signup(ctx context.Context, email, password, name string) (*AuthResult, error) {
+	role := "user"
+	normalized := strings.TrimSpace(strings.ToLower(email))
+	if s.adminEmail != "" && normalized == s.adminEmail {
+		role = "admin"
+	}
+
+	user, err := s.createUserRecord(ctx, email, password, name, role)
+	if err != nil {
+		return nil, err
+	}
+
+	token, err := s.issueSession(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &AuthResult{Token: token, User: user}, nil
+}
+
+func (s *AuthService) CreateUserByAdmin(ctx context.Context, email, password, name, role string) (*repository.User, error) {
+	cleanRole := strings.ToLower(strings.TrimSpace(role))
+	if cleanRole == "" {
+		cleanRole = "user"
+	}
+	if cleanRole != "user" && cleanRole != "admin" {
+		return nil, fmt.Errorf("%w: role must be user or admin", ErrValidation)
+	}
+	return s.createUserRecord(ctx, email, password, name, cleanRole)
+}
+
+func (s *AuthService) createUserRecord(ctx context.Context, email, password, name, role string) (*repository.User, error) {
 	normalizedEmail, err := normalizeEmail(email)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
@@ -73,17 +110,13 @@ func (s *AuthService) Signup(ctx context.Context, email, password, name string) 
 		Email:        normalizedEmail,
 		PasswordHash: string(hash),
 		Name:         cleanName,
+		Role:         role,
 		CreatedAt:    time.Now().UTC(),
 	}
 	if err := s.repo.CreateUser(ctx, user); err != nil {
 		return nil, err
 	}
-
-	token, err := s.issueSession(ctx, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &AuthResult{Token: token, User: user}, nil
+	return user, nil
 }
 
 func (s *AuthService) Login(ctx context.Context, email, password string) (*AuthResult, error) {
@@ -102,6 +135,12 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*AuthR
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return nil, ErrInvalidCredentials
+	}
+
+	if s.adminEmail != "" && normalizedEmail == s.adminEmail && user.Role != "admin" {
+		if err := s.repo.SetUserRole(ctx, user.ID, "admin"); err == nil {
+			user.Role = "admin"
+		}
 	}
 
 	token, err := s.issueSession(ctx, user.ID)

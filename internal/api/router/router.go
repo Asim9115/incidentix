@@ -29,9 +29,14 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	wh := webhook.New(cfg.DISCORD_WEBHOOK_URL, cfg.DISCORD_USER_ID)
 	events := service.NewEventsService(erepo, wh)
 	urepo := repository.NewUserRepo(db)
-	auth := service.NewAuthService(urepo, wh)
+	auth := service.NewAuthService(urepo, wh, cfg.ADMIN_EMAIL)
+	adminRepo := repository.NewAdminRepo(db)
 
-	h := handler.New(auth, metrics, servers, events, db, cfg.HEARTBEAT_TIMEOUT)
+	h := handler.New(auth, metrics, servers, events, adminRepo, db, cfg.HEARTBEAT_TIMEOUT, service.RetentionConfig{
+		MetricsDays:   cfg.RETENTION_METRICS_DAYS,
+		LogsDays:      cfg.RETENTION_LOGS_DAYS,
+		IncidentsDays: cfg.RETENTION_INCIDENTS_DAYS,
+	}, cfg.ALLOW_SIGNUP)
 
 	r.GET("/healthz", h.Healthz)
 	r.GET("/readyz", h.Readyz)
@@ -39,6 +44,7 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	authPublic := r.Group("/v1/auth")
 	authPublic.Use(middleware.RateLimit(5, 10), middleware.MaxBodySize(defaultBodyLimit))
 	{
+		authPublic.GET("/options", h.GetAuthOptions)
 		authPublic.POST("/signup", h.Signup)
 		authPublic.POST("/login", h.Login)
 	}
@@ -72,6 +78,21 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 		user.GET("/v1/incidents", h.ListIncidents)
 		user.GET("/v1/incidents/:id", h.GetIncidentByID)
 		user.POST("/v1/incidents/:id/resolve", middleware.MaxBodySize(defaultBodyLimit), h.ResolveIncidentByID)
+	}
+
+	admin := r.Group("/v1/admin")
+	admin.Use(middleware.RateLimit(10, 30), middleware.AdminSessionOrKey(urepo, cfg.ADMIN_API_KEY))
+	{
+		admin.GET("/overview", h.AdminOverview)
+		admin.GET("/users", h.AdminListUsers)
+		admin.POST("/users", middleware.MaxBodySize(defaultBodyLimit), h.AdminCreateUser)
+		admin.PATCH("/users/:id/role", middleware.MaxBodySize(defaultBodyLimit), h.AdminUpdateUserRole)
+		admin.DELETE("/users/:id", h.AdminDeleteUser)
+		admin.GET("/servers", h.AdminListServers)
+		admin.DELETE("/servers/:id", h.AdminDeleteServer)
+		admin.GET("/incidents", h.AdminListIncidents)
+		admin.POST("/incidents/:id/resolve", h.AdminResolveIncident)
+		admin.POST("/retention/run", h.AdminRunRetention)
 	}
 
 	return r

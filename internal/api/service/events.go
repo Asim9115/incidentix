@@ -19,6 +19,7 @@ type eventsStore interface {
 	InsertIncident(ctx context.Context, id, serverID, incidentType, severity, fingerprint string, detectedAt, ts time.Time, data []byte) (*repository.IncidentUpsertResult, error)
 	ResolveIncidentByFingerprint(ctx context.Context, serverID, fingerprint string) (*repository.IncidentRecord, error)
 	ResolveIncidentByIDForUser(ctx context.Context, id, userID string) (*repository.IncidentRecord, error)
+	ResolveIncidentByID(ctx context.Context, id string) (*repository.IncidentRecord, error)
 	GetAlertTarget(ctx context.Context, serverID string) repository.AlertTarget
 	ListOpenFingerprints(ctx context.Context, serverID string) ([]string, error)
 	ListLogs(ctx context.Context, f repository.LogsFilter) ([]repository.LogRecord, error)
@@ -80,6 +81,22 @@ func (s *EventsService) ResolveIncidentByFingerprint(ctx context.Context, server
 
 func (s *EventsService) ResolveIncidentByIDForUser(ctx context.Context, id, userID string) (bool, error) {
 	inc, err := s.repo.ResolveIncidentByIDForUser(ctx, id, userID)
+	if err != nil {
+		return false, err
+	}
+	if inc == nil {
+		return false, nil
+	}
+	if s.notifier != nil {
+		target := s.repo.GetAlertTarget(ctx, inc.ServerID)
+		serverLabel := formatServerLabel(inc.ServerID, target.ServerName)
+		s.notifyAsync(target.DiscordWebhookURL, target.DiscordUserID, formatResolvedIncidentAlert(serverLabel, inc))
+	}
+	return true, nil
+}
+
+func (s *EventsService) ResolveIncidentByID(ctx context.Context, id string) (bool, error) {
+	inc, err := s.repo.ResolveIncidentByID(ctx, id)
 	if err != nil {
 		return false, err
 	}

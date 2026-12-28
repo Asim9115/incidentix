@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { ErrorBanner } from './components/common/ErrorBanner'
 import { Sidebar } from './components/layout/Sidebar'
@@ -14,6 +14,7 @@ import {
   getSessionToken,
   incidentixApi,
   setSessionToken,
+  useGetAuthOptionsQuery,
   useGetIncidentsQuery,
   useGetLogsQuery,
   useGetMeQuery,
@@ -30,7 +31,29 @@ import {
   setSelectedServerId,
 } from './store/slices/consoleSlice'
 
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+)
+
 const EMPTY_LIST = []
+
+const TAB_PATHS = {
+  overview: '/',
+  servers: '/servers',
+  metrics: '/metrics',
+  logs: '/logs',
+  incidents: '/incidents',
+  settings: '/settings',
+  admin: '/admin',
+}
+
+function tabFromPath(pathname) {
+  const clean = String(pathname || '/').replace(/\/+$/, '') || '/'
+  for (const [tab, path] of Object.entries(TAB_PATHS)) {
+    if (path === clean) return tab
+  }
+  return 'overview'
+}
 
 function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('login')
@@ -38,21 +61,31 @@ function AuthScreen({ onAuthenticated }) {
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
 
+  const authOptionsQuery = useGetAuthOptionsQuery()
+  const signupEnabled = Boolean(authOptionsQuery.data?.signup_enabled)
+
+  useEffect(() => {
+    if (!signupEnabled && mode === 'signup') {
+      setMode('login')
+    }
+  }, [signupEnabled, mode])
+
   const [login, { isLoading: isLoggingIn, error: loginError }] = useLoginMutation()
   const [signup, { isLoading: isSigningUp, error: signupError }] = useSignupMutation()
 
+  const activeMode = signupEnabled ? mode : 'login'
   const isBusy = isLoggingIn || isSigningUp
-  const error = mode === 'login' ? loginError : signupError
+  const error = activeMode === 'login' ? loginError : signupError
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     try {
       const res =
-        mode === 'login'
+        activeMode === 'login'
           ? await login({ email: email.trim(), password }).unwrap()
           : await signup({ email: email.trim(), password, name: name.trim() }).unwrap()
       if (res?.token) {
-        onAuthenticated(res.token)
+        onAuthenticated(res.token, res.user)
       }
     } catch {
       // Handled via RTK error
@@ -74,38 +107,40 @@ function AuthScreen({ onAuthenticated }) {
               Incidentix
             </h1>
             <p className="font-mono text-[11px] text-fg-muted">
-              {mode === 'login' ? 'Sign in to console' : 'Create an account'}
+              {activeMode === 'login' ? 'Sign in to console' : 'Create an account'}
             </p>
           </div>
         </div>
 
-        <div role="tablist" aria-label="Authentication mode" className="mt-4 grid grid-cols-2 gap-1 rounded-sm border border-line bg-surface-inset p-1">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            onClick={() => setMode('login')}
-            className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-              mode === 'login' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'signup'}
-            onClick={() => setMode('signup')}
-            className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-              mode === 'signup' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
+        {signupEnabled ? (
+          <div role="tablist" aria-label="Authentication mode" className="mt-4 grid grid-cols-2 gap-1 rounded-sm border border-line bg-surface-inset p-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'login'}
+              onClick={() => setMode('login')}
+              className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+                activeMode === 'login' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'signup'}
+              onClick={() => setMode('signup')}
+              className={`rounded-xs py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+                activeMode === 'signup' ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-          {mode === 'signup' ? (
+          {activeMode === 'signup' ? (
             <div>
               <label htmlFor="auth-name" className="block font-mono text-[10px] uppercase tracking-wider text-fg-muted">
                 Name
@@ -147,7 +182,7 @@ function AuthScreen({ onAuthenticated }) {
               type="password"
               required
               minLength={8}
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              autoComplete={activeMode === 'login' ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 8 characters"
@@ -162,7 +197,7 @@ function AuthScreen({ onAuthenticated }) {
             disabled={isBusy || !email.trim() || password.length < 8}
             className="w-full rounded-sm bg-zinc-100 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
-            {isBusy ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Create Account'}
+            {isBusy ? 'Please wait…' : activeMode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
       </div>
@@ -173,8 +208,24 @@ function AuthScreen({ onAuthenticated }) {
 export function App() {
   const dispatch = useDispatch()
   const [token, setToken] = useState(() => getSessionToken())
+  const [hasRoutedLogin, setHasRoutedLogin] = useState(false)
   const { activeTab, selectedServerId, pollIntervalMs, queryLimit } = useSelector(
     (state) => state.console,
+  )
+
+  const navigateTab = useCallback(
+    (tab, replace = false) => {
+      dispatch(setActiveTab(tab))
+      const targetPath = TAB_PATHS[tab] || '/'
+      if (window.location.pathname !== targetPath) {
+        if (replace) {
+          window.history.replaceState(null, '', targetPath)
+        } else {
+          window.history.pushState(null, '', targetPath)
+        }
+      }
+    },
+    [dispatch],
   )
 
   const [logoutMutation] = useLogoutMutation()
@@ -243,10 +294,16 @@ export function App() {
     incidentsQuery.refetch()
   }, [token, meQuery, serversQuery, metricsQuery, logsQuery, incidentsQuery])
 
-  const handleAuthenticated = (nextToken) => {
+  const handleAuthenticated = (nextToken, user) => {
     setSessionToken(nextToken)
     setToken(nextToken)
     dispatch(incidentixApi.util.resetApiState())
+    setHasRoutedLogin(true)
+    if (user?.role === 'admin') {
+      navigateTab('admin', true)
+    } else {
+      navigateTab('overview', true)
+    }
   }
 
   const handleSignOut = useCallback(async () => {
@@ -259,8 +316,39 @@ export function App() {
     }
     clearSessionToken()
     setToken('')
+    setHasRoutedLogin(false)
+    navigateTab('overview', true)
     dispatch(incidentixApi.util.resetApiState())
-  }, [token, logoutMutation, dispatch])
+  }, [token, logoutMutation, navigateTab, dispatch])
+
+  useEffect(() => {
+    if (!token) return undefined
+    const initialTab = tabFromPath(window.location.pathname)
+    if (initialTab !== activeTab) {
+      dispatch(setActiveTab(initialTab))
+    }
+    const onPopState = () => {
+      dispatch(setActiveTab(tabFromPath(window.location.pathname)))
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [token, dispatch]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Hide /admin URL from non-admin users and route admin login to /admin.
+  useEffect(() => {
+    if (!token || !meQuery.data) return
+    const isAdmin = meQuery.data.role === 'admin'
+    if (!isAdmin && (activeTab === 'admin' || window.location.pathname === '/admin')) {
+      navigateTab('overview', true)
+      return
+    }
+    if (!hasRoutedLogin) {
+      setHasRoutedLogin(true)
+      if (isAdmin && window.location.pathname === '/') {
+        navigateTab('admin', true)
+      }
+    }
+  }, [token, meQuery.data, activeTab, hasRoutedLogin, navigateTab])
 
   useEffect(() => {
     if (!token) return undefined
@@ -294,9 +382,11 @@ export function App() {
     if (token && primaryError?.status === 401) {
       clearSessionToken()
       setToken('')
+      setHasRoutedLogin(false)
+      navigateTab('overview', true)
       dispatch(incidentixApi.util.resetApiState())
     }
-  }, [token, primaryError, dispatch])
+  }, [token, primaryError, navigateTab, dispatch])
 
   if (!token) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />
@@ -343,7 +433,7 @@ export function App() {
 
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={(tab) => dispatch(setActiveTab(tab))}
+        onSelectTab={(tab) => navigateTab(tab)}
         counts={counts}
         openIncidentCount={openIncidentCount}
         apiConnected={apiConnected}
@@ -381,7 +471,7 @@ export function App() {
               logs={filteredLogs}
               incidents={filteredIncidents}
               selectedServerId={selectedServerId}
-              onNavigate={(tab) => dispatch(setActiveTab(tab))}
+              onNavigate={(tab) => navigateTab(tab)}
               onSelectServer={(id) => dispatch(setSelectedServerId(id))}
             />
           ) : null}
@@ -393,7 +483,7 @@ export function App() {
               incidents={allIncidents}
               onInspectServer={(id) => {
                 dispatch(setSelectedServerId(id))
-                dispatch(setActiveTab('metrics'))
+                navigateTab('metrics')
               }}
             />
           ) : null}
@@ -412,6 +502,16 @@ export function App() {
 
           {activeTab === 'settings' ? (
             <SettingsPage user={meQuery.data} />
+          ) : null}
+
+          {activeTab === 'admin' && meQuery.data?.role === 'admin' ? (
+            <Suspense
+              fallback={
+                <div className="font-mono text-xs text-fg-muted">Loading…</div>
+              }
+            >
+              <AdminPage currentUser={meQuery.data} />
+            </Suspense>
           ) : null}
         </main>
       </div>

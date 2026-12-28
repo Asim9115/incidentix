@@ -237,3 +237,42 @@ func TestUserAuth(t *testing.T) {
 		t.Fatalf("/deny status = %d, want 401", w.Code)
 	}
 }
+
+func TestAdminSessionOrKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/user", AdminSessionOrKey(stubSessionLookup{
+		user: &repository.User{ID: "usr-1", Role: "user"},
+	}, "adm-key"), func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/admin", AdminSessionOrKey(stubSessionLookup{
+		user: &repository.User{ID: "usr-2", Role: "admin"},
+	}, "adm-key"), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	// Non-admin user gets 403.
+	req := httptest.NewRequest(http.MethodGet, "/user", nil)
+	req.Header.Set("Authorization", "Bearer ixs-1")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d, want 403", w.Code)
+	}
+
+	// Admin user session gets 200.
+	req = httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.Header.Set("Authorization", "Bearer ixs-2")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin session status = %d, want 200", w.Code)
+	}
+
+	// ADMIN_API_KEY also gets 200.
+	req = httptest.NewRequest(http.MethodGet, "/user", nil)
+	req.Header.Set("Authorization", "Bearer adm-key")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin key status = %d, want 200", w.Code)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asim9115/incidentix/internal/api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,7 +24,7 @@ func (p stubPinger) Ping(_ context.Context) error {
 func TestHealthAndReadyEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, nil, stubPinger{}, time.Minute, service.RetentionConfig{}, false)
 	r := gin.New()
 	r.GET("/healthz", h.Healthz)
 	r.GET("/readyz", h.Readyz)
@@ -40,7 +41,7 @@ func TestHealthAndReadyEndpoints(t *testing.T) {
 		t.Fatalf("/readyz status = %d, want 200", w.Code)
 	}
 
-	hDown := New(nil, nil, nil, nil, stubPinger{err: errors.New("db down")}, time.Minute)
+	hDown := New(nil, nil, nil, nil, nil, stubPinger{err: errors.New("db down")}, time.Minute, service.RetentionConfig{}, false)
 	rDown := gin.New()
 	rDown.GET("/readyz", hDown.Readyz)
 	w = httptest.NewRecorder()
@@ -52,7 +53,7 @@ func TestHealthAndReadyEndpoints(t *testing.T) {
 
 func TestRegisterServerRejectsEmptyName(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, nil, stubPinger{}, time.Minute, service.RetentionConfig{}, false)
 	r := gin.New()
 	r.POST("/v1/agents/server", h.RegisterServer)
 
@@ -67,7 +68,7 @@ func TestRegisterServerRejectsEmptyName(t *testing.T) {
 
 func TestHandleHeartBeatsRejectsOutOfRangeMetric(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := New(nil, nil, nil, nil, stubPinger{}, time.Minute)
+	h := New(nil, nil, nil, nil, nil, stubPinger{}, time.Minute, service.RetentionConfig{}, false)
 	r := gin.New()
 	r.POST("/v1/agents/metrics", h.HandleHeartBeats)
 
@@ -92,5 +93,27 @@ func TestParseLimit(t *testing.T) {
 	}
 	if got := parseLimit("42", 100, 500); got != 42 {
 		t.Fatalf("valid limit = %d, want 42", got)
+	}
+}
+
+func TestSignupDisabledReturns403AndOptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := New(nil, nil, nil, nil, nil, stubPinger{}, time.Minute, service.RetentionConfig{}, false)
+	r := gin.New()
+	r.GET("/v1/auth/options", h.GetAuthOptions)
+	r.POST("/v1/auth/signup", h.Signup)
+
+	wOpt := httptest.NewRecorder()
+	r.ServeHTTP(wOpt, httptest.NewRequest(http.MethodGet, "/v1/auth/options", nil))
+	if wOpt.Code != http.StatusOK || wOpt.Body.String() != `{"signup_enabled":false}` {
+		t.Fatalf("/v1/auth/options = (%d, %s)", wOpt.Code, wOpt.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/signup", bytes.NewBufferString(`{"email":"a@b.com","password":"password123"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("disabled signup status = %d, want 403", w.Code)
 	}
 }

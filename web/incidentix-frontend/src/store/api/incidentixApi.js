@@ -106,8 +106,11 @@ export const incidentixApi = createApi({
       return headers
     },
   }),
-  tagTypes: ['Profile', 'Servers', 'Metrics', 'Logs', 'Incidents'],
+  tagTypes: ['Profile', 'Servers', 'Metrics', 'Logs', 'Incidents', 'Admin'],
   endpoints: (builder) => ({
+    getAuthOptions: builder.query({
+      query: () => '/v1/auth/options',
+    }),
     signup: builder.mutation({
       query: (body) => ({
         url: '/v1/auth/signup',
@@ -219,12 +222,73 @@ export const incidentixApi = createApi({
         url: `/v1/incidents/${encodeURIComponent(id)}/resolve`,
         method: 'POST',
       }),
-      invalidatesTags: ['Incidents'],
+      invalidatesTags: ['Incidents', 'Admin'],
+    }),
+    getAdminOverview: builder.query({
+      query: () => '/v1/admin/overview',
+      providesTags: ['Admin'],
+    }),
+    getAdminUsers: builder.query({
+      query: () => '/v1/admin/users',
+      providesTags: ['Admin'],
+    }),
+    createAdminUser: builder.mutation({
+      query: (body) => ({
+        url: '/v1/admin/users',
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Admin'],
+    }),
+    updateAdminUserRole: builder.mutation({
+      query: ({ id, role }) => ({
+        url: `/v1/admin/users/${encodeURIComponent(id)}/role`,
+        method: 'PATCH',
+        body: { role },
+      }),
+      invalidatesTags: ['Admin', 'Profile'],
+    }),
+    deleteAdminUser: builder.mutation({
+      query: (id) => ({
+        url: `/v1/admin/users/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Admin'],
+    }),
+    getAdminServers: builder.query({
+      query: () => '/v1/admin/servers',
+      providesTags: ['Admin'],
+    }),
+    deleteAdminServer: builder.mutation({
+      query: (id) => ({
+        url: `/v1/admin/servers/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Admin', 'Servers'],
+    }),
+    getAdminIncidents: builder.query({
+      query: (limit = 100) => buildQuery('/v1/admin/incidents', { limit }),
+      providesTags: ['Admin'],
+    }),
+    resolveAdminIncident: builder.mutation({
+      query: (id) => ({
+        url: `/v1/admin/incidents/${encodeURIComponent(id)}/resolve`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['Admin', 'Incidents'],
+    }),
+    runAdminRetention: builder.mutation({
+      query: () => ({
+        url: '/v1/admin/retention/run',
+        method: 'POST',
+      }),
+      invalidatesTags: ['Admin', 'Metrics', 'Logs', 'Incidents'],
     }),
   }),
 })
 
 export const {
+  useGetAuthOptionsQuery,
   useSignupMutation,
   useLoginMutation,
   useLogoutMutation,
@@ -240,4 +304,14 @@ export const {
   useGetLogsQuery,
   useGetIncidentsQuery,
   useResolveIncidentMutation,
+  useGetAdminOverviewQuery,
+  useGetAdminUsersQuery,
+  useCreateAdminUserMutation,
+  useUpdateAdminUserRoleMutation,
+  useDeleteAdminUserMutation,
+  useGetAdminServersQuery,
+  useDeleteAdminServerMutation,
+  useGetAdminIncidentsQuery,
+  useResolveAdminIncidentMutation,
+  useRunAdminRetentionMutation,
 } = incidentixApi

@@ -5,6 +5,7 @@ const NAV_ITEMS = [
   { id: 'logs', label: 'Logs', code: '04' },
   { id: 'incidents', label: 'Incidents', code: '05' },
   { id: 'settings', label: 'Settings', code: '06' },
+  { id: 'admin', label: 'Admin', code: '07', adminOnly: true },
 ]
 
 export function Sidebar({
@@ -55,7 +56,7 @@ export function Sidebar({
       </div>
 
       <nav aria-label="Sections" className="flex flex-row gap-1 overflow-x-auto p-2.5 lg:flex-1 lg:flex-col">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
           const isActive = activeTab === item.id
           const count = counts[item.id]
           const hasAlert = item.id === 'incidents' && openIncidentCount > 0

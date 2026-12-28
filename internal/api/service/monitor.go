@@ -72,6 +72,13 @@ type RetentionConfig struct {
 	IncidentsDays int
 }
 
+type RetentionStats struct {
+	MetricsDeleted   int64 `json:"metrics_deleted"`
+	LogsDeleted      int64 `json:"logs_deleted"`
+	IncidentsDeleted int64 `json:"incidents_deleted"`
+	SessionsDeleted  int64 `json:"sessions_deleted"`
+}
+
 // RunRetention periodically deletes expired metrics, logs, solved incidents, and expired user sessions.
 func RunRetention(ctx context.Context, metrics *MetricsService, events *EventsService, auth *AuthService, cfg RetentionConfig, interval time.Duration) {
 	if interval <= 0 {
@@ -86,19 +93,23 @@ func RunRetention(ctx context.Context, metrics *MetricsService, events *EventsSe
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runRetentionOnce(ctx, metrics, events, auth, cfg)
+			RunRetentionOnce(ctx, metrics, events, auth, cfg)
 		}
 	}
 }
 
-func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *EventsService, auth *AuthService, cfg RetentionConfig) {
+func RunRetentionOnce(ctx context.Context, metrics *MetricsService, events *EventsService, auth *AuthService, cfg RetentionConfig) RetentionStats {
 	now := time.Now().UTC()
+	var stats RetentionStats
 
 	if auth != nil {
 		if n, err := auth.DeleteExpiredSessions(ctx); err != nil {
 			log.Printf("retention delete failed (user_sessions): %v", err)
-		} else if n > 0 {
-			log.Printf("retention deleted %d expired session rows", n)
+		} else {
+			stats.SessionsDeleted = n
+			if n > 0 {
+				log.Printf("retention deleted %d expired session rows", n)
+			}
 		}
 	}
 
@@ -107,6 +118,7 @@ func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *Even
 		n := deleteBatched(ctx, func(ctx context.Context) (int64, error) {
 			return metrics.DeleteOlderThan(ctx, cutoff, retentionBatchSize)
 		}, "metrics")
+		stats.MetricsDeleted = n
 		if n > 0 {
 			log.Printf("retention deleted %d metric rows", n)
 		}
@@ -117,6 +129,7 @@ func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *Even
 		n := deleteBatched(ctx, func(ctx context.Context) (int64, error) {
 			return events.DeleteLogsOlderThan(ctx, cutoff, retentionBatchSize)
 		}, "logs")
+		stats.LogsDeleted = n
 		if n > 0 {
 			log.Printf("retention deleted %d log rows", n)
 		}
@@ -127,10 +140,12 @@ func runRetentionOnce(ctx context.Context, metrics *MetricsService, events *Even
 		n := deleteBatched(ctx, func(ctx context.Context) (int64, error) {
 			return events.DeleteSolvedIncidentsOlderThan(ctx, cutoff, retentionBatchSize)
 		}, "incidents")
+		stats.IncidentsDeleted = n
 		if n > 0 {
 			log.Printf("retention deleted %d solved incident rows", n)
 		}
 	}
+	return stats
 }
 
 func deleteBatched(ctx context.Context, deleteFn func(context.Context) (int64, error), table string) int64 {

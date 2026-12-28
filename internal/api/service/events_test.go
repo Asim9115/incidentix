@@ -31,6 +31,10 @@ func (s *stubEventsStore) ResolveIncidentByIDForUser(_ context.Context, _, _ str
 	return s.resolveInc, nil
 }
 
+func (s *stubEventsStore) ResolveIncidentByID(_ context.Context, _ string) (*repository.IncidentRecord, error) {
+	return s.resolveInc, nil
+}
+
 func (s *stubEventsStore) GetAlertTarget(_ context.Context, _ string) repository.AlertTarget {
 	return s.target
 }

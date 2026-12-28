@@ -64,6 +64,13 @@ func (m *memUserStore) UpdateUserProfile(_ context.Context, id, name, discordUse
 	return &cp, nil
 }
 
+func (m *memUserStore) SetUserRole(_ context.Context, id, role string) error {
+	if u, ok := m.usersByID[id]; ok {
+		u.Role = role
+	}
+	return nil
+}
+
 func (m *memUserStore) CreateSession(_ context.Context, _, userID, tokenHash string, _ time.Time) error {
 	m.sessions[tokenHash] = userID
 	return nil
@@ -80,15 +87,23 @@ func (m *memUserStore) DeleteExpiredSessions(_ context.Context) (int64, error) {
 
 func TestAuthSignupLoginAndProfile(t *testing.T) {
 	store := newMemUserStore()
-	auth := NewAuthService(store, nil)
+	auth := NewAuthService(store, nil, "admin@example.com")
 	ctx := context.Background()
 
 	res, err := auth.Signup(ctx, "Alice@Example.com", "strongpass123", "Alice")
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
-	if res.User.Email != "alice@example.com" || !strings.HasPrefix(res.Token, "ixs-") {
+	if res.User.Email != "alice@example.com" || res.User.Role != "user" || !strings.HasPrefix(res.Token, "ixs-") {
 		t.Fatalf("unexpected signup result: %+v", res)
+	}
+
+	adminRes, err := auth.Signup(ctx, "Admin@Example.com", "strongpass123", "Admin")
+	if err != nil {
+		t.Fatalf("Admin Signup: %v", err)
+	}
+	if adminRes.User.Role != "admin" {
+		t.Fatalf("admin role = %q, want admin", adminRes.User.Role)
 	}
 
 	// Duplicate signup rejected.
