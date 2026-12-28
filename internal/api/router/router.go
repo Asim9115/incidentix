@@ -7,6 +7,7 @@ import (
 	"github.com/asim9115/incidentix/internal/api/middleware"
 	"github.com/asim9115/incidentix/internal/api/repository"
 	"github.com/asim9115/incidentix/internal/api/service"
+	"github.com/asim9115/incidentix/internal/api/webhook"
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,7 +26,8 @@ func New(db *database.DataBase, cfg *config.Config) *gin.Engine {
 	srepo := repository.NewServerRepo(db)
 	servers := service.NewServersService(srepo)
 	erepo := repository.NewEventsRepo(db)
-	events := service.NewEventsService(erepo)
+	wh := webhook.New(cfg.DISCORD_WEBHOOK_URL, cfg.DISCORD_USER_ID)
+	events := service.NewEventsService(erepo, wh)
 	adminRepo := repository.NewAdminRepo(db)
 
 	h := handler.New(metrics, servers, events, db, cfg.HEARTBEAT_TIMEOUT)

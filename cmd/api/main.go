@@ -16,6 +16,7 @@ import (
 	"github.com/asim9115/incidentix/internal/api/repository"
 	"github.com/asim9115/incidentix/internal/api/router"
 	"github.com/asim9115/incidentix/internal/api/service"
+	"github.com/asim9115/incidentix/internal/api/webhook"
 	"github.com/gin-gonic/gin"
 )
 
@@ -60,7 +61,8 @@ func run() error {
 	srepo := repository.NewServerRepo(db)
 	serversSvc := service.NewServersService(srepo)
 	erepo := repository.NewEventsRepo(db)
-	eventsSvc := service.NewEventsService(erepo)
+	wh := webhook.New(cfg.DISCORD_WEBHOOK_URL, cfg.DISCORD_USER_ID)
+	eventsSvc := service.NewEventsService(erepo, wh)
 
 	go service.RunHeartbeatMonitor(ctx, serversSvc, eventsSvc, cfg.HEARTBEAT_TIMEOUT, 30*time.Second)
 	go service.RunRetention(ctx, metricsSvc, eventsSvc, service.RetentionConfig{

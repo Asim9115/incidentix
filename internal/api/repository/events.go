@@ -115,28 +115,46 @@ func (r *EventsRepo) InsertIncident(ctx context.Context, id, serverID, incidentT
 	return &res, nil
 }
 
-func (r *EventsRepo) ResolveIncidentByFingerprint(ctx context.Context, serverID, fingerprint string) (bool, error) {
-	tag, err := r.db.Pool.Exec(ctx, `
+func (r *EventsRepo) GetServerName(ctx context.Context, serverID string) string {
+	var name string
+	if err := r.db.Pool.QueryRow(ctx, `SELECT name FROM servers WHERE id = $1`, serverID).Scan(&name); err != nil {
+		return ""
+	}
+	return name
+}
+
+func (r *EventsRepo) ResolveIncidentByFingerprint(ctx context.Context, serverID, fingerprint string) (*IncidentRecord, error) {
+	var inc IncidentRecord
+	err := r.db.Pool.QueryRow(ctx, `
 		UPDATE incidents
 		SET status = 'solved', resolved_at = NOW(), last_seen_at = NOW()
 		WHERE server_id = $1 AND fingerprint = $2 AND status <> 'solved'
-	`, serverID, fingerprint)
-	if err != nil {
-		return false, err
+		RETURNING id, server_id, type, severity, COALESCE(fingerprint, ''), resolved_at
+	`, serverID, fingerprint).Scan(&inc.ID, &inc.ServerID, &inc.Type, &inc.Severity, &inc.Fingerprint, &inc.ResolvedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	if err != nil {
+		return nil, err
+	}
+	return &inc, nil
 }
 
-func (r *EventsRepo) ResolveIncidentByID(ctx context.Context, id string) (bool, error) {
-	tag, err := r.db.Pool.Exec(ctx, `
+func (r *EventsRepo) ResolveIncidentByID(ctx context.Context, id string) (*IncidentRecord, error) {
+	var inc IncidentRecord
+	err := r.db.Pool.QueryRow(ctx, `
 		UPDATE incidents
 		SET status = 'solved', resolved_at = NOW(), last_seen_at = NOW()
 		WHERE id = $1 AND status <> 'solved'
-	`, id)
-	if err != nil {
-		return false, err
+		RETURNING id, server_id, type, severity, COALESCE(fingerprint, ''), resolved_at
+	`, id).Scan(&inc.ID, &inc.ServerID, &inc.Type, &inc.Severity, &inc.Fingerprint, &inc.ResolvedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	if err != nil {
+		return nil, err
+	}
+	return &inc, nil
 }
 
 func (r *EventsRepo) ListLogs(ctx context.Context, f LogsFilter) ([]LogRecord, error) {
