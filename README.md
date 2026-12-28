@@ -1,94 +1,233 @@
 # Incidentix
 
-Incidentix is an early-stage Linux monitoring and incident investigation project. A Go agent collects host metrics and journal logs, evaluates local rules, and sends metrics, logs, and detected incidents to a Go API backed by PostgreSQL.
+Incidentix is a lightweight Linux server monitoring and incident alerting system. A Go agent (`cmd/agent`) collects host CPU, memory, and disk metrics plus `systemd`/`journald` logs, detects threshold breaches and HTTP error bursts, and ships telemetry to a Go API (`cmd/api`) backed by PostgreSQL with Discord webhook alerts and a React console (`web/incidentix-frontend`).
 
-The AI investigation workflow is planned. The current API does not yet provide the command queue, evidence request loop, or investigation report described in the original product direction.
+---
 
-## Current flow
+## Features
 
-1. The agent samples CPU, memory, and disk metrics.
-2. The agent can read and normalize matching system journal entries, retaining a local journal cursor.
-3. Local metric and log rules detect incidents.
-4. The agent sends metrics, normalized log entries, and incidents to the API using bearer-token authentication.
-5. The API stores metrics, logs, and incidents in PostgreSQL.
+- **Host & log telemetry:** Samples CPU, RAM, and disk usage and streams `journalctl -f -o json` entries with atomic cursor persistence and contiguous delivery retries.
+- **Server-driven thresholds & presets:** Configure `standard`, `strict`, `relaxed`, or `custom` thresholds in the UI; agents sync config at boot and hot-reload whenever `config_version` changes on heartbeats.
+- **Incident lifecycle & deduplication:** Deduplicates active incidents by fingerprint, captures top-5 processes on CPU/memory spikes, expires time-windowed log bursts, and detects missing heartbeats (`HOST_UNREACHABLE`).
+- **Multi-user & Admin panel:** Email/password auth with SHA-256 hashed session tokens, `ALLOW_SIGNUP` toggle, tenant-isolated server views, per-user Discord webhooks, and a role-gated `/admin` panel.
+- **Production hardening:** SHA-256 hashed agent tokens, SSRF-guarded Discord webhooks, per-IP in-memory rate limiting, request body limits, `/healthz` + `/readyz`, and automated retention cleanup.
 
-The agent runs locally and calls the API outbound. Log collection should be scoped to the application being monitored; collecting the agent or API's own logs can feed generated request and agent logs back into the collector.
+---
 
-## API routes
-
-Agent ingestion routes require `Authorization: Bearer <token>`:
-
-| Method | Route | Purpose |
-|---|---|---|
-| `POST` | `/v1/agents/server` | Register a server and obtain its token |
-| `POST` | `/v1/agents/metrics` | Store a metric sample |
-| `POST` | `/v1/agents/logs` | Store one normalized journal entry |
-| `POST` | `/v1/incidents` | Store a detected incident |
-
-The following unauthenticated `GET` routes currently return all matching rows for local debugging. They are temporary and should be removed after the ingestion path is verified; they are not intended as production query APIs.
-
-| Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/agents/metrics/all` | Inspect stored metric samples |
-| `GET` | `/v1/agents/logs/all` | Inspect stored log entries |
-| `GET` | `/v1/incidents/all` | Inspect stored incidents |
-
-These debug routes currently have no pagination and can return an unbounded response. Do not expose them to an untrusted network.
-
-## Repository layout
+## Repository Layout
 
 ```text
 cmd/
-  agent/       agent executable
-  api/         API executable
+  agent/                   Linux monitoring agent
+  api/                     HTTP API & background monitors
 internal/
-  agent/
-    application/  agent run loop and rolling windows
-    collector/    CPU, memory, and disk collection
-    detector/     metric and log rules
-    transport/    outbound metrics, logs, and incident requests
+  agent/                   Collectors, detectors, journald reader, transport client
   api/
-    database/     PostgreSQL setup and migrations
-    handler/      HTTP handlers
-    repository/   database access
-    service/      application services
+    config/                Env configuration loader
+    database/              pgxpool setup & embedded SQL migrations (0000001–0000007)
+    handler/               REST handlers
+    middleware/            Bearer auth, user/admin auth, CORS, rate limit, body limit
+    repository/            PostgreSQL queries
+    router/                Gin router & route groups
+    service/               Auth, presets, incident/alerting, heartbeat monitor, retention
+    webhook/               Discord webhook client
+packaging/
+  incidentix-agent.service systemd unit for monitored VMs
+  incidentix-api.service   systemd unit for non-Docker API hosts
+  install.sh               Agent installer script
 tools/
-  log-test-server/  temporary synthetic journal/API test helper
+  log-test-server/         Local synthetic journald log emitter for dev testing
+web/
+  incidentix-frontend/     React + Vite + Tailwind CSS + RTK Query dashboard
 ```
 
-## Development
+---
 
-Start the API:
+## Quick Local Setup (Full Stack)
+
+### Prerequisites
+- Go `1.26+`
+- Docker & Docker Compose
+- Node.js `20+` & npm
+- Linux `systemd`/`journalctl` + `logger` (for local journald log testing)
+
+### 1. Configure `.env`
 
 ```bash
-go run ./cmd/api/main.go
+cp .env.example .env
 ```
 
-Start the agent in a separate terminal:
+Edit `.env` for local Docker Compose:
+- Set `POSTGRES_PASSWORD` and matching password in `POSTGRES_URL` (keep `@database:5432` when running API inside Docker Compose).
+- Set `ADMIN_API_KEY` (any random string locally, e.g. `openssl rand -hex 32`).
+- Set `ADMIN_EMAIL` (optional) and `ALLOW_SIGNUP=true` (or keep `false` and use `ADMIN_API_KEY`).
+
+### 2. Run everything with one script
 
 ```bash
-go run ./cmd/agent/main.go
+./test-all.sh
 ```
 
-The API uses PostgreSQL configuration from the environment. Configure the agent with the API URL, registered server token, and intended journal source. Check `cmd/api/main.go` and `cmd/agent/main.go` for the current configuration names and defaults.
+This starts PostgreSQL + the Go API (`docker compose up -d --build`), ensures a dev admin account (`dev@incidentix.local` / `password123`) and server token exist, runs `tools/log-test-server` (emitting synthetic `500` logs to `journald`), starts `cmd/agent`, and launches the frontend at `http://localhost:5173`.
 
-The temporary synthetic log test helper is in `tools/log-test-server`. It is intended for local testing, not deployment. Confirm its supported routes against the agent before using it as the ingestion target: the current helper does not implement the agent's `/v1/agents/logs` route.
+### Or run services manually
 
-## Implementation status
+```bash
+# Terminal 1: Postgres + API
+docker compose up --build
 
-- [x] CPU, memory, and disk sampling
-- [x] Metric rule evaluation and rolling metric window
-- [x] Journal reading, parsing, normalization, and local cursor persistence
-- [x] Log rule evaluation and rolling log window
-- [x] Bearer-token authenticated metric, log, and incident ingestion routes
-- [x] PostgreSQL persistence and migrations for metrics, logs, and incidents
-- [x] Temporary `/all` debug routes for inspecting stored data
-- [ ] Reliable log delivery with cursor advancement only after successful API persistence
-- [ ] Prevent self-generated agent/API logs from entering the monitored source
-- [ ] Align the temporary log test helper with the agent's log ingestion route
-- [ ] Incident identity, lifecycle, deduplication across restarts, and resolution persistence
-- [ ] AI investigation worker, evidence command queue, and report generation
-- [ ] Production query APIs, access controls, pagination, and retention policies
-- [ ] Dashboard and installation workflow
+# Terminal 2: Frontend (proxies /v1 to 127.0.0.1:8080)
+cd web/incidentix-frontend && npm install && npm run dev
 
-See [docs/progress.md](docs/progress.md) for the latest review notes and recommended next steps.
+# Terminal 3: Agent (after creating a server in the UI to get AUTH_TOKEN)
+AUTH_TOKEN="idx-..." SERVER_URL="http://127.0.0.1:8080" LOG_UNIT="your-app.service" go run ./cmd/agent
+```
+
+---
+
+## Production Deployment (EC2 + Vercel)
+
+### 1. Backend on AWS EC2 (Docker Compose + Caddy)
+
+1. Provision an Ubuntu EC2 instance (`t4g.small` / `t3.small`, or `t3.micro` with swap) with Docker, Compose, and Caddy installed.
+2. **Security Group:** Allow inbound `443/tcp` (anywhere) and `22/tcp` (your IP only). Keep `8080` and `5432` closed.
+3. Configure `.env` from `.env.example`:
+   - Generate strong `ADMIN_API_KEY` and `POSTGRES_PASSWORD` (`openssl rand -hex 32`).
+   - Set `POSTGRES_URL=postgres://postgres:<password>@database:5432/incidentix?sslmode=disable`.
+   - Set `CORS_ALLOWED_ORIGINS=https://incidentix.vercel.app` (or your frontend origin).
+   - Set `ALLOW_SIGNUP=false` for invite-only / admin-created accounts.
+4. Start the stack:
+   ```bash
+   docker compose up -d --build
+   ```
+5. Put Caddy in front on `:443`:
+   ```caddy
+   api.your-domain.com {
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+6. Verify health:
+   ```bash
+   curl -fsS https://api.your-domain.com/readyz
+   ```
+7. If `ALLOW_SIGNUP=false`, create your first admin account:
+   ```bash
+   curl -X POST https://api.your-domain.com/v1/admin/users \
+     -H "Authorization: Bearer $ADMIN_API_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"email":"you@example.com","password":"strong-password","name":"Admin","role":"admin"}'
+   ```
+
+### 2. Frontend on Vercel
+
+- Set **Root Directory** to `web/incidentix-frontend`.
+- Set environment variable `VITE_API_BASE_URL=https://api.your-domain.com`.
+- `web/incidentix-frontend/vercel.json` handles SPA route rewrites.
+
+### 3. Monitored Linux VMs (Agent)
+
+Build the static Linux binary:
+
+```bash
+make build-agent
+```
+
+Copy `bin/incidentix-agent` and `packaging/` to the target VM and install as a `systemd` service:
+
+```bash
+sudo ./packaging/install.sh ./bin/incidentix-agent
+```
+
+Create `/etc/incidentix/agent.env` (`chmod 640`, owned by `root:incidentix`) using `agent.env.example`:
+
+```dotenv
+AUTH_TOKEN="idx-..."
+SERVER_URL="https://api.your-domain.com"
+LOG_UNIT="your-app.service"
+LOG_ENVIRONMENT="production"
+LOG_CURSOR_PATH="/var/lib/incidentix/agent.cursor"
+```
+
+Then start the agent:
+
+```bash
+sudo systemctl enable --now incidentix-agent
+sudo systemctl status incidentix-agent
+```
+
+> **Note:** Scope `LOG_UNIT` / `LOG_IDENTIFIER` strictly to your application service. `cmd/agent` rejects `incidentix-agent` and `incidentix-api` units to prevent self-log feedback loops.
+
+---
+
+## Environment Variables
+
+### API (`.env` / [`.env.example`](.env.example))
+
+| Variable | Default | Description |
+|---|---|---|
+| `POSTGRES_URL` | *(required)* | PostgreSQL connection string (`@database:5432` in Compose) |
+| `ADMIN_API_KEY` | `""` | Bearer token for `/v1/admin/*` CLI/bootstrap access |
+| `ADMIN_EMAIL` | `""` | Email auto-promoted to `admin` on signup/login |
+| `ALLOW_SIGNUP` | `false` | Enables `POST /v1/auth/signup` and UI signup tab |
+| `CORS_ALLOWED_ORIGINS` | `https://incidentix.vercel.app` | Comma-separated allowed browser origins |
+| `LISTEN_ADDR` | `127.0.0.1:8080` | HTTP bind address (`:8080` inside Docker) |
+| `GIN_MODE` | `release` | Gin runtime mode |
+| `HEARTBEAT_TIMEOUT` | `90s` | Silence duration before opening `HOST_UNREACHABLE` |
+| `RETENTION_METRICS_DAYS` | `14` | Metric retention window |
+| `RETENTION_LOGS_DAYS` | `14` | Log retention window |
+| `RETENTION_INCIDENTS_DAYS` | `90` | Solved incident retention window |
+| `DISCORD_WEBHOOK_URL` | `""` | Optional global fallback Discord webhook |
+| `DISCORD_USER_ID` | `""` | Optional fallback Discord user ID mention |
+
+### Agent (`agent.env` / [`agent.env.example`](agent.env.example))
+
+| Variable | Default | Description |
+|---|---|---|
+| `AUTH_TOKEN` | *(required)* | Server bearer token (`idx-...`) |
+| `SERVER_URL` | `http://127.0.0.1:8080` | Base URL of the Incidentix API |
+| `DISK_PATH` | `/` | Filesystem mount path to monitor |
+| `LOG_IDENTIFIER` | `""` | `journalctl -t <id>` filter |
+| `LOG_UNIT` | `""` | `journalctl -u <unit>` filter |
+| `LOG_ENVIRONMENT` | `production` | Environment label attached to normalized logs |
+| `LOG_CURSOR_PATH` | `.incidentix.cursor` | Cursor file path (`/var/lib/incidentix/agent.cursor` in systemd) |
+| `SCRAPE_INTERVAL` | `10s` | Fallback scrape interval before server sync |
+| `CPU_MAX` / `MEMORY_MAX` / `DISK_MAX` | `85` / `90` / `85` | Fallback metric thresholds before server sync |
+| `LOG_WINDOW` / `LOG_4XX_MAX` / `LOG_5XX_MAX` | `2m` / `20` / `5` | Fallback log burst rules before server sync |
+
+---
+
+## API Routes
+
+### Public & Health
+- `GET /healthz`, `GET /readyz`
+- `GET /v1/auth/options`, `POST /v1/auth/signup`, `POST /v1/auth/login`
+
+### Agent (`Authorization: Bearer <server-token>`)
+- `GET /v1/agents/config` — fetch active thresholds and open incident fingerprints
+- `POST /v1/agents/metrics` — ingest metric sample and receive `config_version`
+- `POST /v1/agents/logs` — ingest normalized journal entry
+- `POST /v1/incidents`, `POST /v1/incidents/resolve` — open/dedupe or resolve incident
+
+### User (`Authorization: Bearer <session-token>`)
+- `POST /v1/auth/logout`, `GET /v1/auth/me`, `PATCH /v1/auth/me`, `POST /v1/auth/test-webhook`
+- `GET /v1/servers`, `POST /v1/agents/server`, `PATCH /v1/servers/:id/config`, `POST /v1/servers/:id/rotate-token`, `DELETE /v1/servers/:id`
+- `GET /v1/metrics`, `GET /v1/logs`, `GET /v1/incidents`, `GET /v1/incidents/:id`, `POST /v1/incidents/:id/resolve`
+
+### Admin (`role=admin` session or `ADMIN_API_KEY`)
+- `GET /v1/admin/overview`, `POST /v1/admin/retention/run`
+- `GET /v1/admin/users`, `POST /v1/admin/users`, `PATCH /v1/admin/users/:id/role`, `DELETE /v1/admin/users/:id`
+- `GET /v1/admin/servers`, `DELETE /v1/admin/servers/:id`
+- `GET /v1/admin/incidents`, `POST /v1/admin/incidents/:id/resolve`
+
+---
+
+## Testing & Builds
+
+```bash
+make vet
+make test          # runs go test -short ./...
+make build         # builds bin/incidentix-api and bin/incidentix-agent
+
+# Frontend build
+cd web/incidentix-frontend && npm run build
+```
