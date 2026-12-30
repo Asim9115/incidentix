@@ -1,37 +1,72 @@
+
 services:
   server:
-    build: .
+    image: asim9115/incidentix-server:latest
+    container_name: incidentix-server
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+
+    expose:
+      - "8080"
+
     env_file:
       - .env
+
     environment:
       - LISTEN_ADDR=:8080
+
     depends_on:
       database:
         condition: service_healthy
+
     networks:
       - incidentix-net
 
   database:
     image: postgres:16-alpine
+    container_name: incidentix-database
     restart: unless-stopped
+
     env_file:
       - .env
+
     volumes:
       - pgdata:/var/lib/postgresql/data
+
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-postgres}\""]
       interval: 5s
       timeout: 5s
       retries: 10
+
+    networks:
+      - incidentix-net
+
+  caddy:
+    image: caddy:2
+    container_name: incidentix-caddy
+    restart: unless-stopped
+
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+    depends_on:
+      - server
+
     networks:
       - incidentix-net
 
 volumes:
   pgdata:
-  
+  caddy_data:
+  caddy_config:
+
 networks:
   incidentix-net:
     driver: bridge
