@@ -1,17 +1,27 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN_DIR ?= bin
+APP_NAME ?= app
+DOCKER_COMPOSE := docker compose
 
-.PHONY: build build-api build-agent test vet clean
+.PHONY: build up down logs build-local test vet clean
 
-build: build-api build-agent
+# Docker Compose targets
+build:
+	$(DOCKER_COMPOSE) build
 
-build-api:
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/incidentix-api ./cmd/api
+up:
+	$(DOCKER_COMPOSE) up -d
 
-build-agent:
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o $(BIN_DIR)/incidentix-agent ./cmd/agent
+down:
+	$(DOCKER_COMPOSE) down
+
+logs:
+	$(DOCKER_COMPOSE) logs -f --tail=100
+
+# Local Go targets
+build-local:
+	@mkdir -p $(BIN_DIR)
+	go build -ldflags="-X main.version=$(VERSION)" -o $(BIN_DIR)/$(APP_NAME) .
 
 test:
 	go test -short ./...
