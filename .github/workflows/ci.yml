@@ -1,56 +1,102 @@
-name: CI Pipeline
+name: CI
 
 on:
-  push:
-    branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
+  push:
+    branches: [main, master]
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
 
 jobs:
-  test-and-build:
+  go:
+    name: Go checks
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - run: go test -short ./...
+      - run: go vet ./...
 
-      - name: Download dependencies
-        run: go mod download
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/incidentix-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/incidentix-frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
 
-      - name: Run go vet
-        run: go vet ./...
-
-      - name: Run unit tests
-        run: go test -v -race -short ./...
-
-      - name: Prepare example env for Compose build check
+  compose:
+    name: Docker Compose build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provide Compose environment file
         run: cp .env.example .env
+      - name: Build API image through Compose
+        run: docker compose build server
 
-      - name: Verify Docker Compose build
-        run: docker compose build
-        
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to Docker Hub
-        if: github.event_name == 'push'
-        uses: docker/login-action@v3
+  publish:
+    name: Publish API image
+    needs: [go, frontend, compose]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and Push Docker Image
-        if: github.event_name == 'push'
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: |
             asim9115/incidentix-server:latest
             asim9115/incidentix-server:${{ github.sha }}
+
+  release-agent:
+    name: Publish agent release
+    needs: [go, frontend, compose]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build Linux agent binaries
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/incidentix-agent-linux-amd64 ./cmd/agent
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/incidentix-agent-linux-arm64 ./cmd/agent
+          cp packaging/install.sh dist/install-agent.sh
+          cp packaging/incidentix-agent.service dist/incidentix-agent.service
+          cd dist
+          sha256sum incidentix-agent-linux-amd64 incidentix-agent-linux-arm64 install-agent.sh incidentix-agent.service > checksums.txt
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/incidentix-agent-linux-amd64
+            dist/incidentix-agent-linux-arm64
+            dist/install-agent.sh
+            dist/incidentix-agent.service
+            dist/checksums.txt

@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -79,6 +81,17 @@ type Agent struct {
 	pendingLogs    []logs.NormalizedLog
 	onLogIncident  func(logdet.Incident)
 	openIncidents  map[string]struct{}
+	pendingQueue   *logs.PendingQueue
+	fatalErr       error
+}
+
+type OperatorError struct{ message string }
+
+func (e *OperatorError) Error() string { return e.message }
+
+func IsOperatorError(err error) bool {
+	_, ok := err.(*OperatorError)
+	return ok
 }
 
 func New(c collector.Collector, d detector.Detector, t *transport.Client) *Agent {
@@ -112,10 +125,22 @@ func (a *Agent) WithLogs(source logSource, d logdet.Detector, windowSize int) *A
 	return a
 }
 
+// WithPendingLogQueue enables durable delivery for collected log entries.
+func (a *Agent) WithPendingLogQueue(queue *logs.PendingQueue) *Agent {
+	a.pendingQueue = queue
+	return a
+}
+
 func (a *Agent) Run(ctx context.Context) error {
 	if a.transport != nil {
+		if err := a.flushPendingLogs(ctx); err != nil {
+			return err
+		}
 		if prev := a.scrapeInterval; a.syncConfig(ctx) && a.scrapeInterval != prev {
 			log.Printf("loaded server config (version=%d interval=%s)", a.configVersion, a.scrapeInterval)
+		}
+		if a.fatalErr != nil {
+			return a.fatalErr
 		}
 	}
 
@@ -134,18 +159,26 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			prevInterval := a.scrapeInterval
-			a.collectMetrics(ctx)
+			if err := a.collectMetrics(ctx); err != nil {
+				return err
+			}
 			if a.scrapeInterval != prevInterval {
 				ticker.Reset(a.scrapeInterval)
 			}
-			a.flushPendingLogs(ctx)
-			a.evaluateLogs(ctx)
+			if err := a.flushPendingLogs(ctx); err != nil {
+				return err
+			}
+			if err := a.evaluateLogs(ctx); err != nil {
+				return err
+			}
 		case entry, ok := <-logCh:
 			if !ok {
 				logCh = nil
 				continue
 			}
-			a.collectLog(ctx, entry)
+			if err := a.collectLog(ctx, entry); err != nil {
+				return err
+			}
 		case err, ok := <-logErrCh:
 			if !ok {
 				logErrCh = nil
@@ -165,6 +198,9 @@ func (a *Agent) syncConfig(ctx context.Context) bool {
 	cfg, err := a.transport.GetConfig(ctx)
 	if err != nil {
 		log.Printf("config sync skipped (using current thresholds): %v", err)
+		if transport.IsPermanentError(err) {
+			a.fatalErr = operatorFailure(err)
+		}
 		return false
 	}
 
@@ -198,20 +234,26 @@ func (a *Agent) syncConfig(ctx context.Context) bool {
 	return true
 }
 
-func (a *Agent) collectMetrics(ctx context.Context) {
+func (a *Agent) collectMetrics(ctx context.Context) error {
 	metrics, err := a.collector.Collect()
 	if err != nil {
 		log.Printf("failed to collect metrics: %v", err)
-		return
+		return nil
 	}
 	a.window.Push(metrics)
 	if a.transport != nil {
 		cfgVersion, err := a.transport.SendMetrics(ctx, metrics)
 		if err != nil {
 			log.Printf("failed to send metrics: %v", err)
+			if transport.IsPermanentError(err) {
+				return operatorFailure(err)
+			}
 		} else if cfgVersion > 0 && cfgVersion != a.configVersion {
 			if a.syncConfig(ctx) {
 				log.Printf("reloaded server config (version=%d interval=%s)", a.configVersion, a.scrapeInterval)
+			}
+			if a.fatalErr != nil {
+				return a.fatalErr
 			}
 		}
 	}
@@ -221,30 +263,34 @@ func (a *Agent) collectMetrics(ctx context.Context) {
 		kind := string(inc.Type)
 		active[kind] = struct{}{}
 		log.Printf("[INCIDENT] type=%s severity=%s metric=%.2f", inc.Type, inc.Severity, inc.Metric)
-		a.postIncident(ctx, kind, inc.Severity, tailMetrics(a.window.Metrics, maxEvidenceMetrics), nil)
+		if err := a.postIncident(ctx, kind, inc.Severity, tailMetrics(a.window.Metrics, maxEvidenceMetrics), nil); err != nil {
+			return err
+		}
 	}
-	a.closeMissing(ctx, active, []string{
+	return a.closeMissing(ctx, active, []string{
 		string(detector.CPUHigh),
 		string(detector.MemoryPressure),
 		string(detector.DiskFull),
 	})
 }
 
-func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) {
+func (a *Agent) collectLog(ctx context.Context, entry logs.NormalizedLog) error {
 	if a.logsWindow == nil {
-		return
+		return nil
 	}
 	event := entry.Event()
 	a.logsWindow.Push(event)
 	if a.transport != nil {
-		a.sendLogContiguous(ctx, entry)
+		if err := a.sendLogContiguous(ctx, entry); err != nil {
+			return err
+		}
 	}
-	a.evaluateLogs(ctx)
+	return a.evaluateLogs(ctx)
 }
 
-func (a *Agent) evaluateLogs(ctx context.Context) {
+func (a *Agent) evaluateLogs(ctx context.Context) error {
 	if a.logsWindow == nil || a.logDetector == nil {
-		return
+		return nil
 	}
 	incidents := a.logDetector.EvaluateLogs(a.logsWindow.Logs)
 	active := make(map[string]struct{}, len(incidents))
@@ -253,12 +299,14 @@ func (a *Agent) evaluateLogs(ctx context.Context) {
 		active[kind] = struct{}{}
 		log.Printf("[INCIDENT] type=%s severity=%s status=%d count=%d route=%s service=%s",
 			inc.Type, inc.Severity, inc.StatusCode, inc.Count, inc.Route, inc.Service)
-		a.postIncident(ctx, kind, inc.Severity, nil, tailLogs(a.logsWindow.Logs, maxEvidenceLogs))
+		if err := a.postIncident(ctx, kind, inc.Severity, nil, tailLogs(a.logsWindow.Logs, maxEvidenceLogs)); err != nil {
+			return err
+		}
 		if a.onLogIncident != nil {
 			a.onLogIncident(inc)
 		}
 	}
-	a.closeMissing(ctx, active, []string{
+	return a.closeMissing(ctx, active, []string{
 		string(logdet.ClientErrorBurst),
 		string(logdet.ServerErrorBurst),
 	})
@@ -266,20 +314,43 @@ func (a *Agent) evaluateLogs(ctx context.Context) {
 
 // sendLogContiguous only advances the saved cursor after earlier logs succeed,
 // so a failed entry N is never skipped by a later entry N+1.
-func (a *Agent) sendLogContiguous(ctx context.Context, entry logs.NormalizedLog) {
+func (a *Agent) sendLogContiguous(ctx context.Context, entry logs.NormalizedLog) error {
+	if a.pendingQueue != nil {
+		for {
+			if err := a.pendingQueue.Append(entry); err == nil {
+				return a.flushPendingLogs(ctx)
+			} else if !errors.Is(err, logs.ErrPendingQueueFull) {
+				return fmt.Errorf("persisting pending log: %w", err)
+			}
+			if err := a.flushPendingLogs(ctx); err != nil {
+				return err
+			}
+			timer := time.NewTimer(5 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		}
+	}
 	if len(a.pendingLogs) > 0 {
 		a.enqueuePendingLog(entry)
 		a.flushPendingLogs(ctx)
-		return
+		return nil
 	}
 	if err := a.transport.SendLogs(ctx, entry); err != nil {
 		log.Printf("failed to send log (queued for retry): %v", err)
+		if transport.IsPermanentError(err) {
+			return operatorFailure(err)
+		}
 		a.enqueuePendingLog(entry)
-		return
+		return nil
 	}
 	if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
 		log.Printf("failed to save log cursor: %v", err)
 	}
+	return nil
 }
 
 func (a *Agent) enqueuePendingLog(entry logs.NormalizedLog) {
@@ -290,14 +361,36 @@ func (a *Agent) enqueuePendingLog(entry logs.NormalizedLog) {
 	a.pendingLogs = append(a.pendingLogs, entry)
 }
 
-func (a *Agent) flushPendingLogs(ctx context.Context) {
+func (a *Agent) flushPendingLogs(ctx context.Context) error {
+	if a.pendingQueue != nil {
+		for a.pendingQueue.Len() > 0 {
+			entry := a.pendingQueue.Entries()[0]
+			if err := a.transport.SendLogs(ctx, entry); err != nil {
+				log.Printf("pending log delivery paused (will retry): %v", err)
+				if transport.IsPermanentError(err) {
+					return operatorFailure(err)
+				}
+				return nil
+			}
+			if err := a.pendingQueue.RemoveFirst(); err != nil {
+				return fmt.Errorf("persisting pending log queue after delivery: %w", err)
+			}
+			if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
+				log.Printf("failed to save log cursor: %v", err)
+			}
+		}
+		return nil
+	}
 	if a.transport == nil || len(a.pendingLogs) == 0 {
-		return
+		return nil
 	}
 	sent := 0
 	for _, entry := range a.pendingLogs {
 		if err := a.transport.SendLogs(ctx, entry); err != nil {
 			log.Printf("failed to flush pending log: %v", err)
+			if transport.IsPermanentError(err) {
+				return operatorFailure(err)
+			}
 			break
 		}
 		if err := a.logSource.SaveCursor(entry.Cursor); err != nil {
@@ -308,15 +401,16 @@ func (a *Agent) flushPendingLogs(ctx context.Context) {
 	if sent > 0 {
 		a.pendingLogs = a.pendingLogs[sent:]
 	}
+	return nil
 }
 
-func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics []collector.Metrics, entries []logs.LogEvent) {
+func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics []collector.Metrics, entries []logs.LogEvent) error {
 	if _, open := a.openIncidents[kind]; open {
-		return
+		return nil
 	}
 	a.openIncidents[kind] = struct{}{}
 	if a.transport == nil {
-		return
+		return nil
 	}
 
 	var procs []collector.ProcessStat
@@ -338,10 +432,14 @@ func (a *Agent) postIncident(ctx context.Context, kind, severity string, metrics
 	if err != nil {
 		delete(a.openIncidents, kind)
 		log.Printf("failed to send incident: %v", err)
+		if transport.IsPermanentError(err) {
+			return operatorFailure(err)
+		}
 	}
+	return nil
 }
 
-func (a *Agent) closeMissing(ctx context.Context, active map[string]struct{}, known []string) {
+func (a *Agent) closeMissing(ctx context.Context, active map[string]struct{}, known []string) error {
 	for _, kind := range known {
 		if _, ok := active[kind]; ok {
 			continue
@@ -352,11 +450,22 @@ func (a *Agent) closeMissing(ctx context.Context, active map[string]struct{}, kn
 		if a.transport != nil {
 			if err := a.transport.ResolveIncident(ctx, kind); err != nil {
 				log.Printf("failed to resolve incident %s: %v", kind, err)
+				if transport.IsPermanentError(err) {
+					return operatorFailure(err)
+				}
 				continue // retry on next tick if API call failed
 			}
 		}
 		delete(a.openIncidents, kind)
 	}
+	return nil
+}
+
+func operatorFailure(err error) error {
+	if transport.IsAuthError(err) {
+		return &OperatorError{message: fmt.Sprintf("agent authentication failed (%v); check AUTH_TOKEN in /etc/incidentix/agent.env, then restart incidentix-agent", err)}
+	}
+	return &OperatorError{message: fmt.Sprintf("API rejected the agent request (%v); check SERVER_URL and the agent/API configuration, then restart incidentix-agent", err)}
 }
 
 func tailMetrics(items []collector.Metrics, max int) []collector.Metrics {

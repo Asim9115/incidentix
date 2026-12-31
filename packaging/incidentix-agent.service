@@ -11,8 +11,9 @@ SupplementaryGroups=systemd-journal
 EnvironmentFile=/etc/incidentix/agent.env
 StateDirectory=incidentix
 ExecStart=/usr/local/bin/incidentix-agent
-Restart=always
+Restart=on-failure
 RestartSec=5
+RestartPreventExitStatus=78
 
 NoNewPrivileges=true
 ProtectSystem=strict

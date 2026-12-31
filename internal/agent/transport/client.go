@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -25,6 +26,22 @@ type Client struct {
 	httpClient *http.Client
 	baseUrl    string
 	authtoken  string
+}
+
+type StatusError struct {
+	Code int
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("unexpected status: %d", e.Code) }
+
+func IsAuthError(err error) bool {
+	var statusErr *StatusError
+	return errors.As(err, &statusErr) && (statusErr.Code == http.StatusUnauthorized || statusErr.Code == http.StatusForbidden)
+}
+
+func IsPermanentError(err error) bool {
+	var statusErr *StatusError
+	return errors.As(err, &statusErr) && statusErr.Code >= 400 && statusErr.Code < 500 && statusErr.Code != http.StatusTooManyRequests
 }
 
 type AgentConfig struct {
@@ -59,7 +76,7 @@ func (c *Client) GetConfig(ctx context.Context) (*AgentConfig, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return nil, &StatusError{Code: resp.StatusCode}
 	}
 
 	var cfg AgentConfig
@@ -82,7 +99,7 @@ func (c *Client) SendMetrics(ctx context.Context, metrics collector.Metrics) (in
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
-		return 0, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return 0, &StatusError{Code: resp.StatusCode}
 	}
 
 	var ack struct {
@@ -118,7 +135,7 @@ func (c *Client) SendIncident(ctx context.Context, incident Incident) error {
 	case http.StatusOK, http.StatusCreated, http.StatusAccepted:
 		return nil
 	default:
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 }
 
@@ -135,7 +152,7 @@ func (c *Client) SendLogs(ctx context.Context, entry logs.NormalizedLog) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 	return nil
 }
@@ -156,7 +173,7 @@ func (c *Client) ResolveIncident(ctx context.Context, fingerprint string) error 
 	case http.StatusOK, http.StatusAccepted, http.StatusNotFound:
 		return nil
 	default:
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 }
 

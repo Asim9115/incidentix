@@ -44,6 +44,15 @@ func main() {
 			ServerErrorMax: cfg.Log5xxMax,
 			Window:         cfg.LogWindow,
 		}), 100)
+		cursorPath := cfg.LogCursorPath
+		if cursorPath == "" {
+			cursorPath = ".incidentix.cursor"
+		}
+		queue, err := logs.OpenPendingQueue(cursorPath+".pending", 500)
+		if err != nil {
+			log.Fatalf("failed to open pending log queue: %v", err)
+		}
+		agent.WithPendingLogQueue(queue)
 		log.Printf("log collection enabled (identifier=%q unit=%q)", cfg.LogIdentifier, cfg.LogUnit)
 	} else {
 		log.Printf("log collection disabled: set LOG_IDENTIFIER or LOG_UNIT")
@@ -55,7 +64,11 @@ func main() {
 	log.Printf("agent running (server=%s interval=%s cpu=%.0f mem=%.0f disk=%.0f)",
 		cfg.ServerUrl, cfg.ScrapeInterval, cfg.CPUMax, cfg.MemoryMax, cfg.DiskMax)
 	if err := agent.Run(ctx); err != nil {
-		log.Fatal(err)
+		log.Printf("agent stopped: %v", err)
+		if application.IsOperatorError(err) {
+			os.Exit(78)
+		}
+		os.Exit(1)
 	}
 	log.Printf("agent stopped!")
 }
