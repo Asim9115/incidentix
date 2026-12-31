@@ -1,126 +1,63 @@
-import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
+import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import { expireSession, markRefreshed } from '../slices/consoleSlice';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
-const SESSION_TOKEN_KEY = 'incidentix_session_token'
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
-export function getSessionToken() {
-  try {
-    return window.localStorage.getItem(SESSION_TOKEN_KEY) || ''
-  } catch {
-    return ''
-  }
-}
-
-export function setSessionToken(token) {
-  try {
-    const trimmed = String(token || '').trim()
-    if (trimmed) {
-      window.localStorage.setItem(SESSION_TOKEN_KEY, trimmed)
-    } else {
-      window.localStorage.removeItem(SESSION_TOKEN_KEY)
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: API_BASE_URL,
+  timeout: 15000,
+  prepareHeaders: (headers, { getState }) => {
+    const token = getState()?.console?.token;
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
     }
-  } catch {
-    // Ignore storage failures in restricted contexts
+    return headers;
+  },
+});
+
+async function baseQueryWithAuthHandling(args, api, extraOptions) {
+  const result = await rawBaseQuery(args, api, extraOptions);
+  const url = typeof args === 'string' ? args : args?.url || '';
+  const isPublicAuth =
+    url.startsWith('/v1/auth/login') ||
+    url.startsWith('/v1/auth/signup') ||
+    url.startsWith('/v1/auth/options');
+
+  if (result.error?.status === 401 && !isPublicAuth) {
+    api.dispatch(
+      expireSession('Your authentication token expired or was invalidated. Sign in again.')
+    );
   }
+  return result;
 }
-
-export function clearSessionToken() {
-  setSessionToken('')
-}
-
-function buildQuery(path, params = {}) {
-  const qs = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== '') {
-      qs.set(key, String(value))
-    }
-  }
-  const encoded = qs.toString()
-  return encoded ? `${path}?${encoded}` : path
-}
-
-const normalizeServer = (raw) => ({
-  id: raw.id ?? raw.ID ?? '',
-  name: raw.name ?? raw.Name ?? 'unnamed',
-  totalCpu: raw.total_cpu ?? raw.TotalCPU ?? 0,
-  totalMemory: raw.total_ram ?? raw.total_memory ?? raw.TotalMemory ?? 0,
-  totalSpace: raw.total_space ?? raw.TotalSpace ?? 0,
-  lastSeenAt: raw.last_seen_at ?? null,
-  online: Boolean(raw.online),
-  preset: raw.preset ?? 'standard',
-  scrapeIntervalSec: raw.scrape_interval_sec ?? 10,
-  cpuMax: raw.cpu_max ?? 85,
-  memoryMax: raw.memory_max ?? 90,
-  diskMax: raw.disk_max ?? 85,
-  logWindowSec: raw.log_window_sec ?? 120,
-  log4xxMax: raw.log_4xx_max ?? 20,
-  log5xxMax: raw.log_5xx_max ?? 5,
-  configVersion: raw.config_version ?? 1,
-  discordWebhookUrl: raw.discord_webhook_url ?? '',
-})
-
-const normalizeMetric = (raw) => ({
-  id: raw.id ?? raw.ID ?? '',
-  serverId: raw.server_id ?? raw.ServerID ?? '',
-  cpu: Number(raw.cpu ?? raw.CPU ?? 0),
-  ram: Number(raw.ram ?? raw.RAM ?? 0),
-  space: Number(raw.space ?? raw.SPACE ?? 0),
-  ts: raw.ts ?? raw.TS ?? raw.timestamp ?? '',
-})
-
-const normalizeLog = (raw) => ({
-  id: raw.id ?? raw.ID ?? '',
-  serverId: raw.server_id ?? raw.ServerID ?? '',
-  timestamp: raw.timestamp ?? raw.Timestamp ?? '',
-  source: raw.source ?? raw.Source ?? '',
-  service: raw.service ?? raw.Service ?? '',
-  severity: (raw.severity ?? raw.Severity ?? 'info').toUpperCase(),
-  message: raw.message ?? raw.Message ?? '',
-  cursor: raw.cursor ?? raw.Cursor ?? '',
-  data: raw.data ?? raw.Data ?? null,
-})
-
-const normalizeIncident = (raw) => ({
-  id: raw.id ?? raw.ID ?? '',
-  serverId: raw.server_id ?? raw.ServerID ?? '',
-  timestamp: raw.timestamp ?? raw.Timestamp ?? '',
-  type: raw.type ?? raw.Type ?? 'unknown',
-  severity: (raw.severity ?? raw.Severity ?? 'info').toUpperCase(),
-  status: (raw.status ?? 'open').toLowerCase(),
-  fingerprint: raw.fingerprint ?? '',
-  detectedAt: raw.detected_at ?? raw.timestamp ?? '',
-  lastSeenAt: raw.last_seen_at ?? raw.timestamp ?? '',
-  resolvedAt: raw.resolved_at ?? null,
-  data: raw.data ?? raw.Data ?? null,
-})
 
 export const incidentixApi = createApi({
   reducerPath: 'incidentixApi',
-  baseQuery: fetchBaseQuery({
-    baseUrl: API_BASE_URL,
-    prepareHeaders: (headers) => {
-      const token = getSessionToken()
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`)
-      }
-      return headers
-    },
-  }),
-  tagTypes: ['Profile', 'Servers', 'Metrics', 'Logs', 'Incidents', 'Admin'],
+  baseQuery: baseQueryWithAuthHandling,
+  keepUnusedDataFor: 30,
+  refetchOnFocus: true,
+  refetchOnReconnect: true,
+  tagTypes: ['Me', 'Servers', 'Metrics', 'Logs', 'Incidents', 'Admin'],
   endpoints: (builder) => ({
+    getHealth: builder.query({
+      query: () => '/healthz',
+    }),
     getAuthOptions: builder.query({
       query: () => '/v1/auth/options',
-    }),
-    signup: builder.mutation({
-      query: (body) => ({
-        url: '/v1/auth/signup',
-        method: 'POST',
-        body,
+      transformResponse: (res) => ({
+        signup_enabled: Boolean(res?.signup_enabled),
       }),
     }),
     login: builder.mutation({
       query: (body) => ({
         url: '/v1/auth/login',
+        method: 'POST',
+        body,
+      }),
+    }),
+    signup: builder.mutation({
+      query: (body) => ({
+        url: '/v1/auth/signup',
         method: 'POST',
         body,
       }),
@@ -133,8 +70,7 @@ export const incidentixApi = createApi({
     }),
     getMe: builder.query({
       query: () => '/v1/auth/me',
-      transformResponse: (response) => response?.user ?? null,
-      providesTags: ['Profile'],
+      providesTags: ['Me'],
     }),
     updateMe: builder.mutation({
       query: (body) => ({
@@ -142,8 +78,7 @@ export const incidentixApi = createApi({
         method: 'PATCH',
         body,
       }),
-      transformResponse: (response) => response?.user ?? null,
-      invalidatesTags: ['Profile'],
+      invalidatesTags: ['Me'],
     }),
     testWebhook: builder.mutation({
       query: () => ({
@@ -153,9 +88,16 @@ export const incidentixApi = createApi({
     }),
     getServers: builder.query({
       query: () => '/v1/servers',
-      transformResponse: (response) =>
-        Array.isArray(response) ? response.map(normalizeServer) : [],
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
       providesTags: ['Servers'],
+      async onQueryStarted(_, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          dispatch(markRefreshed());
+        } catch {
+          // Handled per-component by RTK Query error state
+        }
+      },
     }),
     registerServer: builder.mutation({
       query: (body) => ({
@@ -166,73 +108,92 @@ export const incidentixApi = createApi({
       invalidatesTags: ['Servers'],
     }),
     updateServerConfig: builder.mutation({
-      query: ({ id, ...body }) => ({
-        url: `/v1/servers/${encodeURIComponent(id)}/config`,
+      query: ({ serverId, ...body }) => ({
+        url: `/v1/servers/${encodeURIComponent(serverId)}/config`,
         method: 'PATCH',
         body,
       }),
       invalidatesTags: ['Servers'],
     }),
     rotateServerToken: builder.mutation({
-      query: (id) => ({
-        url: `/v1/servers/${encodeURIComponent(id)}/rotate-token`,
+      query: (serverId) => ({
+        url: `/v1/servers/${encodeURIComponent(serverId)}/rotate-token`,
         method: 'POST',
       }),
       invalidatesTags: ['Servers'],
     }),
     deleteServer: builder.mutation({
-      query: (id) => ({
-        url: `/v1/servers/${encodeURIComponent(id)}`,
+      query: (serverId) => ({
+        url: `/v1/servers/${encodeURIComponent(serverId)}`,
         method: 'DELETE',
       }),
       invalidatesTags: ['Servers', 'Metrics', 'Logs', 'Incidents'],
     }),
     getMetrics: builder.query({
-      query: (params = {}) =>
-        buildQuery('/v1/metrics', {
-          server_id: params.serverId,
-          limit: params.limit ?? 200,
-        }),
-      transformResponse: (response) =>
-        Array.isArray(response) ? response.map(normalizeMetric) : [],
+      query: ({ serverId, from, to, limit = 200 } = {}) => {
+        const params = new URLSearchParams();
+        if (serverId) params.set('server_id', serverId);
+        if (from) params.set('from', from);
+        if (to) params.set('to', to);
+        if (limit) params.set('limit', String(limit));
+        const qs = params.toString();
+        return `/v1/metrics${qs ? `?${qs}` : ''}`;
+      },
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
       providesTags: ['Metrics'],
     }),
     getLogs: builder.query({
-      query: (params = {}) =>
-        buildQuery('/v1/logs', {
-          server_id: params.serverId,
-          limit: params.limit ?? 200,
-        }),
-      transformResponse: (response) =>
-        Array.isArray(response) ? response.map(normalizeLog) : [],
+      query: ({ serverId, severity, service, q, before, limit = 100 } = {}) => {
+        const params = new URLSearchParams();
+        if (serverId) params.set('server_id', serverId);
+        if (severity) params.set('severity', severity);
+        if (service) params.set('service', service);
+        if (q) params.set('q', q);
+        if (before) params.set('before', before);
+        if (limit) params.set('limit', String(limit));
+        const qs = params.toString();
+        return `/v1/logs${qs ? `?${qs}` : ''}`;
+      },
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
       providesTags: ['Logs'],
     }),
     getIncidents: builder.query({
-      query: (params = {}) =>
-        buildQuery('/v1/incidents', {
-          server_id: params.serverId,
-          limit: params.limit ?? 200,
-        }),
-      transformResponse: (response) =>
-        Array.isArray(response) ? response.map(normalizeIncident) : [],
+      query: ({ serverId, status, severity, limit = 100 } = {}) => {
+        const params = new URLSearchParams();
+        if (serverId) params.set('server_id', serverId);
+        if (status) params.set('status', status);
+        if (severity) params.set('severity', severity);
+        if (limit) params.set('limit', String(limit));
+        const qs = params.toString();
+        return `/v1/incidents${qs ? `?${qs}` : ''}`;
+      },
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
       providesTags: ['Incidents'],
     }),
+    getIncidentById: builder.query({
+      query: (incidentId) => `/v1/incidents/${encodeURIComponent(incidentId)}`,
+      providesTags: (_res, _err, id) => [{ type: 'Incidents', id }],
+    }),
     resolveIncident: builder.mutation({
-      query: (id) => ({
-        url: `/v1/incidents/${encodeURIComponent(id)}/resolve`,
+      query: (incidentId) => ({
+        url: `/v1/incidents/${encodeURIComponent(incidentId)}/resolve`,
         method: 'POST',
       }),
-      invalidatesTags: ['Incidents', 'Admin'],
+      invalidatesTags: (_res, _err, id) => [
+        'Incidents',
+        { type: 'Incidents', id },
+      ],
     }),
-    getAdminOverview: builder.query({
+    adminGetOverview: builder.query({
       query: () => '/v1/admin/overview',
       providesTags: ['Admin'],
     }),
-    getAdminUsers: builder.query({
+    adminGetUsers: builder.query({
       query: () => '/v1/admin/users',
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
       providesTags: ['Admin'],
     }),
-    createAdminUser: builder.mutation({
+    adminCreateUser: builder.mutation({
       query: (body) => ({
         url: '/v1/admin/users',
         method: 'POST',
@@ -240,57 +201,60 @@ export const incidentixApi = createApi({
       }),
       invalidatesTags: ['Admin'],
     }),
-    updateAdminUserRole: builder.mutation({
-      query: ({ id, role }) => ({
-        url: `/v1/admin/users/${encodeURIComponent(id)}/role`,
+    adminUpdateUserRole: builder.mutation({
+      query: ({ userId, role }) => ({
+        url: `/v1/admin/users/${encodeURIComponent(userId)}/role`,
         method: 'PATCH',
         body: { role },
       }),
-      invalidatesTags: ['Admin', 'Profile'],
+      invalidatesTags: ['Admin'],
     }),
-    deleteAdminUser: builder.mutation({
-      query: (id) => ({
-        url: `/v1/admin/users/${encodeURIComponent(id)}`,
+    adminDeleteUser: builder.mutation({
+      query: (userId) => ({
+        url: `/v1/admin/users/${encodeURIComponent(userId)}`,
         method: 'DELETE',
       }),
       invalidatesTags: ['Admin'],
     }),
-    getAdminServers: builder.query({
+    adminGetServers: builder.query({
       query: () => '/v1/admin/servers',
-      providesTags: ['Admin'],
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
+      providesTags: ['Admin', 'Servers'],
     }),
-    deleteAdminServer: builder.mutation({
-      query: (id) => ({
-        url: `/v1/admin/servers/${encodeURIComponent(id)}`,
+    adminDeleteServer: builder.mutation({
+      query: (serverId) => ({
+        url: `/v1/admin/servers/${encodeURIComponent(serverId)}`,
         method: 'DELETE',
       }),
       invalidatesTags: ['Admin', 'Servers'],
     }),
-    getAdminIncidents: builder.query({
-      query: (limit = 100) => buildQuery('/v1/admin/incidents', { limit }),
-      providesTags: ['Admin'],
+    adminGetIncidents: builder.query({
+      query: (limit = 200) => `/v1/admin/incidents?limit=${limit}`,
+      transformResponse: (res) => (Array.isArray(res) ? res : []),
+      providesTags: ['Admin', 'Incidents'],
     }),
-    resolveAdminIncident: builder.mutation({
-      query: (id) => ({
-        url: `/v1/admin/incidents/${encodeURIComponent(id)}/resolve`,
+    adminResolveIncident: builder.mutation({
+      query: (incidentId) => ({
+        url: `/v1/admin/incidents/${encodeURIComponent(incidentId)}/resolve`,
         method: 'POST',
       }),
       invalidatesTags: ['Admin', 'Incidents'],
     }),
-    runAdminRetention: builder.mutation({
+    adminRunRetention: builder.mutation({
       query: () => ({
         url: '/v1/admin/retention/run',
         method: 'POST',
       }),
-      invalidatesTags: ['Admin', 'Metrics', 'Logs', 'Incidents'],
+      invalidatesTags: ['Admin'],
     }),
   }),
-})
+});
 
 export const {
+  useGetHealthQuery,
   useGetAuthOptionsQuery,
-  useSignupMutation,
   useLoginMutation,
+  useSignupMutation,
   useLogoutMutation,
   useGetMeQuery,
   useUpdateMeMutation,
@@ -301,17 +265,19 @@ export const {
   useRotateServerTokenMutation,
   useDeleteServerMutation,
   useGetMetricsQuery,
+  useLazyGetLogsQuery,
   useGetLogsQuery,
   useGetIncidentsQuery,
+  useGetIncidentByIdQuery,
   useResolveIncidentMutation,
-  useGetAdminOverviewQuery,
-  useGetAdminUsersQuery,
-  useCreateAdminUserMutation,
-  useUpdateAdminUserRoleMutation,
-  useDeleteAdminUserMutation,
-  useGetAdminServersQuery,
-  useDeleteAdminServerMutation,
-  useGetAdminIncidentsQuery,
-  useResolveAdminIncidentMutation,
-  useRunAdminRetentionMutation,
-} = incidentixApi
+  useAdminGetOverviewQuery,
+  useAdminGetUsersQuery,
+  useAdminCreateUserMutation,
+  useAdminUpdateUserRoleMutation,
+  useAdminDeleteUserMutation,
+  useAdminGetServersQuery,
+  useAdminDeleteServerMutation,
+  useAdminGetIncidentsQuery,
+  useAdminResolveIncidentMutation,
+  useAdminRunRetentionMutation,
+} = incidentixApi;

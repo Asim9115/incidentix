@@ -1,394 +1,335 @@
-import { Fragment, useMemo, useState } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
-import { EmptyState } from '../components/common/EmptyState'
-import { ErrorBanner } from '../components/common/ErrorBanner'
-import { StatusBadge } from '../components/common/StatusBadge'
-import { useResolveIncidentMutation } from '../store/api/incidentixApi'
+import { AlertOctagon, CheckCircle2, Eye, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useDispatch } from 'react-redux';
 import {
-  setIncidentSearchQuery,
-  setIncidentSeverityFilter,
-  setIncidentStatusFilter,
-  setIncidentTypeFilter,
-} from '../store/slices/consoleSlice'
+  useGetIncidentsQuery,
+  useGetServersQuery,
+  useResolveIncidentMutation,
+} from '../store/api/incidentixApi';
+import { pushToast } from '../store/slices/toastSlice';
 import {
-  formatTimestamp,
-  getServerName,
-  parseJsonSafe,
-  truncateId,
-} from '../utils/formatters'
+  EMPTY_ARRAY,
+  formatApiError,
+  formatDurationBetween,
+  formatRelativeTime,
+  formatTime,
+  severityRank,
+  statusRank,
+} from '../utils/formatters';
+import {
+  Button,
+  Card,
+  CardContent,
+  EmptyState,
+  ErrorBanner,
+  Input,
+  Select,
+  SortableTh,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableSkeleton,
+} from '../components/ui';
 
-const SEVERITIES = ['ALL', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
-const STATUSES = ['ALL', 'OPEN', 'SOLVED']
+export function IncidentsPage({ onNavigate }) {
+  const dispatch = useDispatch();
+  const [serverId, setServerId] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sort, setSort] = useState({ key: 'detected_at', direction: 'desc' });
 
-export function IncidentsPage({ servers, incidents }) {
-  const dispatch = useDispatch()
-  const {
-    incidentSeverityFilter,
-    incidentStatusFilter,
-    incidentTypeFilter,
-    incidentSearchQuery,
-  } = useSelector((state) => state.console)
+  const serversQ = useGetServersQuery(undefined, { pollingInterval: 10000 });
+  const incidentsQ = useGetIncidentsQuery(
+    {
+      serverId,
+      status: statusFilter,
+      severity: severityFilter,
+      limit: 200,
+    },
+    { pollingInterval: 30000 }
+  );
+  const [resolveIncident, { isLoading: isResolving }] = useResolveIncidentMutation();
 
-  const [expandedId, setExpandedId] = useState(null)
-  const [copiedId, setCopiedId] = useState('')
-  const [resolveIncident, { isLoading: isResolving, error: resolveError }] =
-    useResolveIncidentMutation()
+  const servers = serversQ.data ?? EMPTY_ARRAY;
+  const rawIncidents = incidentsQ.data ?? EMPTY_ARRAY;
 
-  const types = useMemo(() => {
-    const unique = new Set()
-    for (const inc of incidents) {
-      if (inc.type) unique.add(inc.type)
-    }
-    return ['ALL', ...Array.from(unique).sort()]
-  }, [incidents])
+  const serverLookup = useMemo(() => {
+    const map = {};
+    for (const s of servers) map[s.id] = s.name;
+    return map;
+  }, [servers]);
 
-  const filteredIncidents = useMemo(() => {
-    const q = incidentSearchQuery.trim().toLowerCase()
-    return incidents.filter((inc) => {
-      if (
-        incidentSeverityFilter !== 'ALL' &&
-        inc.severity !== incidentSeverityFilter
-      ) {
-        return false
+  const handleSort = (key) => {
+    setSort((prev) =>
+      prev.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'desc' }
+    );
+  };
+
+  const filteredAndSorted = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? rawIncidents.filter((inc) => {
+          const srvName = (serverLookup[inc.server_id] || '').toLowerCase();
+          return (
+            String(inc.type || '').toLowerCase().includes(q) ||
+            String(inc.fingerprint || '').toLowerCase().includes(q) ||
+            String(inc.id || '').toLowerCase().includes(q) ||
+            srvName.includes(q)
+          );
+        })
+      : [...rawIncidents];
+
+    list.sort((a, b) => {
+      const mul = sort.direction === 'asc' ? 1 : -1;
+      if (sort.key === 'severity') {
+        return (severityRank(a.severity) - severityRank(b.severity)) * mul;
       }
-      if (
-        incidentStatusFilter !== 'ALL' &&
-        inc.status.toUpperCase() !== incidentStatusFilter
-      ) {
-        return false
+      if (sort.key === 'status') {
+        return (statusRank(a.status) - statusRank(b.status)) * mul;
       }
-      if (incidentTypeFilter !== 'ALL' && inc.type !== incidentTypeFilter) {
-        return false
+      if (sort.key === 'type') {
+        return String(a.type || '').localeCompare(String(b.type || '')) * mul;
       }
-      if (q) {
-        const hay = `${inc.id} ${inc.type} ${inc.severity} ${inc.status} ${JSON.stringify(inc.data || '')}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [
-    incidents,
-    incidentSeverityFilter,
-    incidentStatusFilter,
-    incidentTypeFilter,
-    incidentSearchQuery,
-  ])
+      const ta = new Date(a.detected_at || a.timestamp || 0).getTime();
+      const tb = new Date(b.detected_at || b.timestamp || 0).getTime();
+      return (ta - tb) * mul;
+    });
 
-  const hasFilters =
-    incidentSeverityFilter !== 'ALL' ||
-    incidentStatusFilter !== 'ALL' ||
-    incidentTypeFilter !== 'ALL' ||
-    incidentSearchQuery.trim() !== ''
+    return list;
+  }, [rawIncidents, searchQuery, serverLookup, sort]);
 
-  const clearIncidentFilters = () => {
-    dispatch(setIncidentSeverityFilter('ALL'))
-    dispatch(setIncidentStatusFilter('ALL'))
-    dispatch(setIncidentTypeFilter('ALL'))
-    dispatch(setIncidentSearchQuery(''))
-  }
+  const activeCount = rawIncidents.filter((i) => i.status !== 'solved').length;
+  const resolvedCount = rawIncidents.filter((i) => i.status === 'solved').length;
 
-  const handleResolve = async (id) => {
+  const handleResolve = async (e, incId) => {
+    e.stopPropagation();
     try {
-      await resolveIncident(id).unwrap()
-    } catch {
-      // Handled via resolveError state
+      await resolveIncident(incId).unwrap();
+      dispatch(pushToast({ type: 'success', title: 'Incident marked as resolved' }));
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Failed to resolve incident',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
-
-  const copyEvidence = async (id, payload) => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
-      setCopiedId(id)
-      setTimeout(() => setCopiedId(''), 1800)
-    } catch {
-      // Ignore clipboard failures
-    }
-  }
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-sm border border-line bg-surface p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Filter incidents by status" className="flex flex-wrap items-center gap-1.5">
-            {STATUSES.map((st) => {
-              const active = incidentStatusFilter === st
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => dispatch(setIncidentStatusFilter(st))}
-                  className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-colors cursor-pointer ${
-                    active
-                      ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                      : 'border-line bg-surface-inset text-fg-secondary hover:border-line-strong hover:text-fg'
-                  }`}
-                >
-                  {st}
-                </button>
-              )
-            })}
+    <div className="space-y-5">
+      {/* Filter & Summary Bar */}
+      <Card>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <Select
+              label="Server"
+              value={serverId}
+              onChange={(e) => setServerId(e.target.value)}
+              options={[
+                { value: '', label: 'All servers' },
+                ...servers.map((s) => ({ value: s.id, label: s.name })),
+              ]}
+            />
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: '', label: 'All statuses' },
+                { value: 'open', label: 'Open' },
+                { value: 'investigating', label: 'Investigating' },
+                { value: 'reported', label: 'Reported' },
+                { value: 'solved', label: 'Resolved' },
+              ]}
+            />
+            <Select
+              label="Severity"
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              options={[
+                { value: '', label: 'All severities' },
+                { value: 'critical', label: 'Critical' },
+                { value: 'high', label: 'High' },
+                { value: 'warning', label: 'Warning' },
+                { value: 'info', label: 'Info' },
+              ]}
+            />
+            <div className="sm:col-span-2">
+              <Input
+                label="Filter Type / Fingerprint / Server"
+                placeholder="cpu_high, oom, prod-api-01..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                rightSlot={
+                  <Search className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+                }
+              />
+            </div>
           </div>
 
-          <div role="group" aria-label="Filter incidents by severity" className="flex flex-wrap items-center gap-1.5">
-            {SEVERITIES.map((sev) => {
-              const active = incidentSeverityFilter === sev
-              return (
-                <button
-                  key={sev}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => dispatch(setIncidentSeverityFilter(sev))}
-                  className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-colors cursor-pointer ${
-                    active
-                      ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                      : 'border-line bg-surface-inset text-fg-secondary hover:border-line-strong hover:text-fg'
-                  }`}
-                >
-                  {sev}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="incident-type-filter" className="sr-only">
-            Filter by incident rule type
-          </label>
-          <select
-            id="incident-type-filter"
-            value={incidentTypeFilter}
-            onChange={(e) => dispatch(setIncidentTypeFilter(e.target.value))}
-            className="rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none cursor-pointer"
-          >
-            {types.map((t) => (
-              <option key={t} value={t}>
-                {t === 'ALL' ? 'All Rule Types' : t}
-              </option>
-            ))}
-          </select>
-
-          <label htmlFor="incident-search-input" className="sr-only">
-            Search incidents
-          </label>
-          <input
-            id="incident-search-input"
-            data-search-input="true"
-            type="search"
-            value={incidentSearchQuery}
-            onChange={(e) => dispatch(setIncidentSearchQuery(e.target.value))}
-            placeholder="Search type, ID, evidence… (/)"
-            className="w-full rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none sm:w-64"
-          />
-
-          {hasFilters ? (
-            <button
-              type="button"
-              onClick={clearIncidentFilters}
-              className="rounded border border-line bg-surface-elevated px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary hover:text-fg cursor-pointer"
-            >
-              Reset
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {resolveError ? <ErrorBanner error={resolveError} /> : null}
-
-      <div className="font-mono text-[11px] text-fg-muted">
-        Showing <span className="text-fg">{filteredIncidents.length}</span> of{' '}
-        <span className="text-fg">{incidents.length}</span> loaded incidents
-      </div>
-
-      {filteredIncidents.length === 0 ? (
-        <EmptyState
-          title="No matching incidents"
-          description="No incidents match the current filter criteria, or no rules have triggered yet."
-          action={
-            hasFilters ? (
-              <button
-                type="button"
-                onClick={clearIncidentFilters}
-                className="rounded-sm border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-xs text-fg hover:border-zinc-500 cursor-pointer"
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400 tabular-nums">
+            <div className="flex items-center gap-4">
+              <span>
+                Active: <strong className="text-zinc-100">{activeCount}</strong>
+              </span>
+              <span>
+                Resolved: <strong className="text-zinc-100">{resolvedCount}</strong>
+              </span>
+              <span>
+                Showing: <strong className="text-zinc-100">{filteredAndSorted.length}</strong>
+              </span>
+            </div>
+            {(serverId || statusFilter || severityFilter || searchQuery) && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setServerId('');
+                  setStatusFilter('');
+                  setSeverityFilter('');
+                  setSearchQuery('');
+                }}
               >
-                Reset Filters
-              </button>
-            ) : null
+                Reset filters
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Incidents Table */}
+      {incidentsQ.isLoading ? (
+        <TableSkeleton rows={6} cols={6} />
+      ) : incidentsQ.isError ? (
+        <ErrorBanner
+          title="Could not load incidents"
+          message={formatApiError(incidentsQ.error)}
+          onRetry={incidentsQ.refetch}
+        />
+      ) : filteredAndSorted.length === 0 ? (
+        <EmptyState
+          icon={rawIncidents.length === 0 ? CheckCircle2 : AlertOctagon}
+          title={
+            rawIncidents.length === 0
+              ? 'No incidents matching backend query'
+              : 'No matching incidents'
           }
+          description="Try clearing filters or wait for host agents to report threshold breaches."
         />
       ) : (
-        <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                <th scope="col" className="px-4 py-3">Detected At</th>
-                <th scope="col" className="px-4 py-3">Status</th>
-                <th scope="col" className="px-4 py-3">Severity</th>
-                <th scope="col" className="px-4 py-3">Rule Type</th>
-                <th scope="col" className="px-4 py-3">Host</th>
-                <th scope="col" className="px-4 py-3">Incident ID</th>
-                <th scope="col" className="px-4 py-3 text-right">Action</th>
+        <TableContainer>
+          <Table>
+            <TableHead>
+              <tr>
+                <SortableTh
+                  label="Incident"
+                  sortKey="type"
+                  activeSort={sort}
+                  onSort={handleSort}
+                />
+                <th scope="col" className="px-3.5 py-2.5">Affected Server</th>
+                <SortableTh
+                  label="Severity"
+                  sortKey="severity"
+                  activeSort={sort}
+                  onSort={handleSort}
+                />
+                <SortableTh
+                  label="Status"
+                  sortKey="status"
+                  activeSort={sort}
+                  onSort={handleSort}
+                />
+                <SortableTh
+                  label="Detected"
+                  sortKey="detected_at"
+                  activeSort={sort}
+                  onSort={handleSort}
+                />
+                <th scope="col" className="px-3.5 py-2.5">Duration</th>
+                <th scope="col" className="px-3.5 py-2.5 text-right">Actions</th>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-line font-mono text-xs">
-              {filteredIncidents.map((inc) => {
-                const isExpanded = expandedId === inc.id
-                const parsedData = parseJsonSafe(inc.data)
-                const isSolved = inc.status === 'solved'
-
-                return (
-                  <Fragment key={inc.id}>
-                    <tr
-                      className={`transition-colors ${
-                        isExpanded ? 'bg-surface-elevated/80' : 'hover:bg-surface-elevated/50'
-                      }`}
+            </TableHead>
+            <tbody className="divide-y divide-zinc-800/70">
+              {filteredAndSorted.map((inc) => (
+                <tr key={inc.id} className="hover:bg-zinc-900/40">
+                  <td className="px-3.5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/incidents/${inc.id}`)}
+                      className="text-left font-mono text-xs font-medium text-zinc-100 hover:underline cursor-pointer"
                     >
-                      <td className="whitespace-nowrap px-4 py-3 text-fg-secondary">
-                        {formatTimestamp(inc.detectedAt || inc.timestamp)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge value={inc.status} />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge value={inc.severity} />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-medium text-fg">
-                        {inc.type}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-sans text-fg">
-                        {getServerName(servers, inc.serverId)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-fg-muted">
-                        {truncateId(inc.id, 16)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          {!isSolved ? (
-                            <button
-                              type="button"
-                              disabled={isResolving}
-                              onClick={() => handleResolve(inc.id)}
-                              className="rounded-sm border border-zinc-700 bg-surface-inset px-2.5 py-0.5 text-[11px] font-medium text-emerald-400 transition-colors hover:border-zinc-500 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-                            >
-                              Resolve
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            aria-label={`${isExpanded ? 'Hide' : 'Inspect'} evidence for incident ${inc.id}`}
-                            onClick={() => setExpandedId(isExpanded ? null : inc.id)}
-                            className="rounded border border-line bg-surface-inset px-2 py-0.5 text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
-                          >
-                            {isExpanded ? 'Close' : 'Inspect'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                    {isExpanded ? (
-                      <tr className="bg-surface-inset">
-                        <td colSpan={7} className="border-t border-line p-4">
-                          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                            <div className="grid flex-1 grid-cols-1 gap-2 font-mono text-[11px] text-fg-muted sm:grid-cols-2 lg:grid-cols-4">
-                              <div className="truncate">
-                                ID: <span className="text-fg">{inc.id}</span>
-                              </div>
-                              <div>
-                                Server: <span className="text-fg">{inc.serverId}</span>
-                              </div>
-                              <div>
-                                Last seen:{' '}
-                                <span className="text-fg">
-                                  {formatTimestamp(inc.lastSeenAt)}
-                                </span>
-                              </div>
-                              <div>
-                                Resolved:{' '}
-                                <span className="text-fg">
-                                  {inc.resolvedAt ? formatTimestamp(inc.resolvedAt) : '—'}
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => copyEvidence(inc.id, parsedData ?? inc.data)}
-                              className="shrink-0 rounded border border-line bg-surface px-2.5 py-1 text-[11px] text-fg-secondary hover:border-line-strong hover:text-fg cursor-pointer"
-                            >
-                              {copiedId === inc.id ? 'Copied' : 'Copy JSON'}
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                            <div className="rounded border border-line bg-canvas p-3">
-                              <div className="mb-2 border-b border-line pb-1.5 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                                Metric Evidence
-                              </div>
-                              <pre className="max-h-72 overflow-auto text-[11px] leading-relaxed text-fg-secondary">
-                                {parsedData?.metrics
-                                  ? JSON.stringify(parsedData.metrics, null, 2)
-                                  : 'No metric snapshot attached'}
-                              </pre>
-                            </div>
-                            <div className="rounded border border-line bg-canvas p-3">
-                              <div className="mb-2 border-b border-line pb-1.5 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                                Log Evidence
-                              </div>
-                              <pre className="max-h-72 overflow-auto text-[11px] leading-relaxed text-fg-secondary">
-                                {parsedData?.logs
-                                  ? JSON.stringify(parsedData.logs, null, 2)
-                                  : 'No log slice attached'}
-                              </pre>
-                            </div>
-                          </div>
-
-                          {Array.isArray(parsedData?.processes) && parsedData.processes.length > 0 ? (
-                            <div className="mt-3 rounded border border-line bg-canvas p-3">
-                              <div className="mb-2 border-b border-line pb-1.5 font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                                Top Processes at Detection
-                              </div>
-                              <table className="w-full border-collapse text-left font-mono text-[11px]">
-                                <thead>
-                                  <tr className="text-fg-muted">
-                                    <th scope="col" className="py-1 pr-3">PID</th>
-                                    <th scope="col" className="py-1 pr-3">Process</th>
-                                    <th scope="col" className="py-1 pr-3 text-right">CPU %</th>
-                                    <th scope="col" className="py-1 text-right">RAM %</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-line">
-                                  {parsedData.processes.map((proc) => (
-                                    <tr key={proc.pid}>
-                                      <td className="py-1 pr-3 text-fg-muted">{proc.pid}</td>
-                                      <td className="py-1 pr-3 text-fg">{proc.name}</td>
-                                      <td className="py-1 pr-3 text-right tabular-nums text-fg-secondary">
-                                        {Number(proc.cpu_percent || 0).toFixed(1)}%
-                                      </td>
-                                      <td className="py-1 text-right tabular-nums text-fg-secondary">
-                                        {Number(proc.mem_percent || 0).toFixed(1)}%
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ) : null}
-
-                          {!parsedData?.metrics && !parsedData?.logs && !parsedData?.processes ? (
-                            <pre className="mt-3 max-h-72 overflow-auto rounded border border-line bg-canvas p-3 text-[11px] leading-relaxed text-fg-secondary">
-                              {JSON.stringify(parsedData ?? inc.data, null, 2)}
-                            </pre>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                )
-              })}
+                      {inc.type}
+                    </button>
+                    {inc.fingerprint && (
+                      <div className="mt-0.5 truncate max-w-[240px] font-mono text-[10px] text-zinc-500">
+                        fp: {inc.fingerprint}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3.5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/servers/${inc.server_id}`)}
+                      className="text-zinc-300 hover:text-zinc-100 hover:underline cursor-pointer"
+                    >
+                      {serverLookup[inc.server_id] || inc.server_id}
+                    </button>
+                  </td>
+                  <td className="px-3.5 py-3">
+                    <StatusBadge value={inc.severity} />
+                  </td>
+                  <td className="px-3.5 py-3">
+                    <StatusBadge value={inc.status} />
+                  </td>
+                  <td className="px-3.5 py-3 tabular-nums">
+                    <div className="text-zinc-300">
+                      {formatRelativeTime(inc.detected_at || inc.timestamp)}
+                    </div>
+                    <div className="font-mono text-[10px] text-zinc-500">
+                      {formatTime(inc.detected_at || inc.timestamp)}
+                    </div>
+                  </td>
+                  <td className="px-3.5 py-3 font-mono text-zinc-400 tabular-nums">
+                    {formatDurationBetween(
+                      inc.detected_at || inc.timestamp,
+                      inc.resolved_at
+                    )}
+                  </td>
+                  <td className="px-3.5 py-3 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => onNavigate(`/incidents/${inc.id}`)}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        Inspect
+                      </Button>
+                      {inc.status !== 'solved' && (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={isResolving}
+                          onClick={(e) => handleResolve(e, inc.id)}
+                        >
+                          Resolve
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </TableContainer>
       )}
     </div>
-  )
+  );
 }

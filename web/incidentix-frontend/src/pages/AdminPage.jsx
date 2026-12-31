@@ -1,450 +1,615 @@
-import { useState } from 'react'
-import { EmptyState } from '../components/common/EmptyState'
-import { ErrorBanner } from '../components/common/ErrorBanner'
-import { StatusBadge } from '../components/common/StatusBadge'
 import {
-  useCreateAdminUserMutation,
-  useDeleteAdminServerMutation,
-  useDeleteAdminUserMutation,
-  useGetAdminIncidentsQuery,
-  useGetAdminOverviewQuery,
-  useGetAdminServersQuery,
-  useGetAdminUsersQuery,
-  useResolveAdminIncidentMutation,
-  useRunAdminRetentionMutation,
-  useUpdateAdminUserRoleMutation,
-} from '../store/api/incidentixApi'
-import { formatRelativeTime, formatTimestamp } from '../utils/formatters'
+  AlertOctagon,
+  CheckCircle2,
+  Database,
+  Plus,
+  Server,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { useState } from 'react';
+import { useDispatch } from 'react-redux';
+import {
+  useAdminCreateUserMutation,
+  useAdminDeleteServerMutation,
+  useAdminDeleteUserMutation,
+  useAdminGetIncidentsQuery,
+  useAdminGetOverviewQuery,
+  useAdminGetServersQuery,
+  useAdminGetUsersQuery,
+  useAdminResolveIncidentMutation,
+  useAdminRunRetentionMutation,
+  useAdminUpdateUserRoleMutation,
+} from '../store/api/incidentixApi';
+import { pushToast } from '../store/slices/toastSlice';
+import { formatApiError, formatBytes, formatTime } from '../utils/formatters';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardGridSkeleton,
+  CardHeader,
+  CardTitle,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  Input,
+  MetricCard,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableSkeleton,
+} from '../components/ui';
 
-function formatBytes(bytes) {
-  const n = Number(bytes) || 0
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
+export function AdminPage({ currentUserId }) {
+  const dispatch = useDispatch();
+  const [section, setSection] = useState('users');
 
-function StatCard({ label, value, detail }) {
-  return (
-    <div className="rounded-sm border border-line bg-surface p-4">
-      <div className="text-[11px] font-medium text-fg-secondary">{label}</div>
-      <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-fg">
-        {value}
-      </div>
-      <div className="mt-1 font-mono text-[11px] text-fg-muted">{detail}</div>
-    </div>
-  )
-}
+  const overviewQ = useAdminGetOverviewQuery(undefined, { pollingInterval: 10000 });
+  const usersQ = useAdminGetUsersQuery();
+  const serversQ = useAdminGetServersQuery(undefined, { pollingInterval: 10000 });
+  const incidentsQ = useAdminGetIncidentsQuery(200);
 
-export function AdminPage({ currentUser }) {
-  const [section, setSection] = useState('users')
-  const [retentionResult, setRetentionResult] = useState(null)
-  const [newEmail, setNewEmail] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [newName, setNewName] = useState('')
-  const [newRole, setNewRole] = useState('user')
+  const [createUser, { isLoading: isCreatingUser }] = useAdminCreateUserMutation();
+  const [updateRole] = useAdminUpdateUserRoleMutation();
+  const [deleteUser, { isLoading: isDeletingUser }] = useAdminDeleteUserMutation();
+  const [deleteServer, { isLoading: isDeletingServer }] = useAdminDeleteServerMutation();
+  const [resolveIncident, { isLoading: isResolving }] = useAdminResolveIncidentMutation();
+  const [runRetention, { isLoading: isPruning }] = useAdminRunRetentionMutation();
 
-  const overviewQuery = useGetAdminOverviewQuery()
-  const usersQuery = useGetAdminUsersQuery()
-  const serversQuery = useGetAdminServersQuery()
-  const incidentsQuery = useGetAdminIncidentsQuery(100)
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newRole, setNewRole] = useState('user');
+  const [createErr, setCreateErr] = useState('');
 
-  const [createUser, { isLoading: isCreatingUser, error: createUserError }] =
-    useCreateAdminUserMutation()
+  const [confirmUserDelete, setConfirmUserDelete] = useState(null);
+  const [confirmServerDelete, setConfirmServerDelete] = useState(null);
+  const [confirmRetention, setConfirmRetention] = useState(false);
 
-  const [updateRole, { isLoading: isUpdatingRole, error: roleError }] =
-    useUpdateAdminUserRoleMutation()
-  const [deleteUser, { isLoading: isDeletingUser, error: deleteUserError }] =
-    useDeleteAdminUserMutation()
-  const [deleteServer, { isLoading: isDeletingServer, error: deleteServerError }] =
-    useDeleteAdminServerMutation()
-  const [resolveIncident, { isLoading: isResolving, error: resolveError }] =
-    useResolveAdminIncidentMutation()
-  const [runRetention, { isLoading: isRunningRetention, error: retentionError }] =
-    useRunAdminRetentionMutation()
-
-  const overview = overviewQuery.data
-  const users = usersQuery.data ?? []
-  const servers = serversQuery.data ?? []
-  const incidents = incidentsQuery.data ?? []
-
-  const anyError =
-    overviewQuery.error ||
-    usersQuery.error ||
-    serversQuery.error ||
-    incidentsQuery.error ||
-    createUserError ||
-    roleError ||
-    deleteUserError ||
-    deleteServerError ||
-    resolveError ||
-    retentionError
-
-  const handleRunRetention = async () => {
-    setRetentionResult(null)
-    try {
-      const stats = await runRetention().unwrap()
-      setRetentionResult(stats)
-    } catch {
-      // Handled via retentionError
-    }
-  }
+  const overview = overviewQ.data;
+  const users = usersQ.data || [];
+  const servers = serversQ.data || [];
+  const incidents = incidentsQ.data || [];
 
   const handleCreateUser = async (e) => {
-    e.preventDefault()
+    e.preventDefault();
+    setCreateErr('');
     try {
       await createUser({
         email: newEmail.trim(),
         password: newPassword,
         name: newName.trim(),
         role: newRole,
-      }).unwrap()
-      setNewEmail('')
-      setNewPassword('')
-      setNewName('')
-      setNewRole('user')
-    } catch {
-      // Handled via createUserError
+      }).unwrap();
+      setCreateOpen(false);
+      setNewEmail('');
+      setNewPassword('');
+      setNewName('');
+      setNewRole('user');
+      dispatch(pushToast({ type: 'success', title: 'User account provisioned' }));
+    } catch (err) {
+      setCreateErr(formatApiError(err, 'Failed to create user.'));
     }
-  }
+  };
 
-  const handleToggleRole = async (u) => {
-    const nextRole = u.role === 'admin' ? 'user' : 'admin'
+  const handleRoleToggle = async (u) => {
+    const nextRole = u.role === 'admin' ? 'user' : 'admin';
     try {
-      await updateRole({ id: u.id, role: nextRole }).unwrap()
-    } catch {
-      // Handled via roleError
+      await updateRole({ userId: u.id, role: nextRole }).unwrap();
+      dispatch(
+        pushToast({
+          type: 'success',
+          title: `Updated ${u.email} role to ${nextRole}`,
+        })
+      );
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Role update failed',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
+  };
 
-  const handleDeleteUser = async (u) => {
-    if (!window.confirm(`Delete user "${u.email}" and ALL their servers and data?`)) {
-      return
-    }
+  const handleDeleteUser = async () => {
+    if (!confirmUserDelete) return;
     try {
-      await deleteUser(u.id).unwrap()
-    } catch {
-      // Handled via deleteUserError
+      await deleteUser(confirmUserDelete.id).unwrap();
+      dispatch(pushToast({ type: 'success', title: `Deleted ${confirmUserDelete.email}` }));
+      setConfirmUserDelete(null);
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Could not delete user',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
+  };
 
-  const handleDeleteServer = async (srv) => {
-    if (!window.confirm(`Force-delete server "${srv.name}" (${srv.owner_email})?`)) {
-      return
-    }
+  const handleDeleteServer = async () => {
+    if (!confirmServerDelete) return;
     try {
-      await deleteServer(srv.id).unwrap()
-    } catch {
-      // Handled via deleteServerError
+      await deleteServer(confirmServerDelete.id).unwrap();
+      dispatch(pushToast({ type: 'success', title: `Deleted ${confirmServerDelete.name}` }));
+      setConfirmServerDelete(null);
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Could not delete server',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
+  };
+
+  const handleResolveIncident = async (id) => {
+    try {
+      await resolveIncident(id).unwrap();
+      dispatch(pushToast({ type: 'success', title: 'Incident resolved' }));
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Failed to resolve incident',
+          description: formatApiError(err),
+        })
+      );
+    }
+  };
+
+  const handleRetention = async () => {
+    try {
+      const res = await runRetention().unwrap();
+      setConfirmRetention(false);
+      dispatch(
+        pushToast({
+          type: 'success',
+          title: 'Retention sweep complete',
+          description: `Pruned ${res.metrics_deleted} metrics, ${res.logs_deleted} logs, ${res.incidents_deleted} incidents, ${res.sessions_deleted} sessions.`,
+        })
+      );
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Retention sweep failed',
+          description: formatApiError(err),
+        })
+      );
+    }
+  };
 
   return (
-    <div className="space-y-6">
-      {anyError ? <ErrorBanner error={anyError} /> : null}
+    <div className="space-y-5">
+      {/* Database & Fleet Overview */}
+      {overviewQ.isLoading ? (
+        <CardGridSkeleton count={4} />
+      ) : overviewQ.isError ? (
+        <ErrorBanner
+          title="Admin overview unavailable"
+          message={formatApiError(overviewQ.error)}
+          onRetry={overviewQ.refetch}
+        />
+      ) : (
+        overview && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <MetricCard
+              label="Total Users / Sessions"
+              value={overview.users}
+              subvalue={`${overview.sessions} active bearer sessions`}
+              icon={Users}
+            />
+            <MetricCard
+              label="All Servers"
+              value={overview.servers}
+              subvalue={`${overview.online_servers} online`}
+              icon={Server}
+            />
+            <MetricCard
+              label="All Incidents"
+              value={overview.incidents}
+              subvalue={`${overview.open_incidents} open`}
+              statusTone={overview.open_incidents > 0 ? 'warning' : 'neutral'}
+              icon={AlertOctagon}
+            />
+            <MetricCard
+              label="Postgres Storage"
+              value={formatBytes(overview.db_size_bytes)}
+              subvalue={`${overview.metrics} metrics · ${overview.logs} logs`}
+              icon={Database}
+            />
+          </div>
+        )
+      )}
 
-      <section aria-label="Database and fleet totals" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Users"
-          value={overview ? overview.users : '—'}
-          detail={overview ? `${overview.sessions} active sessions` : 'Loading…'}
-        />
-        <StatCard
-          label="Servers"
-          value={overview ? `${overview.online_servers} / ${overview.servers}` : '—'}
-          detail="Online / registered across all users"
-        />
-        <StatCard
-          label="Incidents"
-          value={overview ? overview.open_incidents : '—'}
-          detail={overview ? `${overview.incidents} total recorded` : 'Loading…'}
-        />
-        <StatCard
-          label="PostgreSQL Size"
-          value={overview ? formatBytes(overview.db_size_bytes) : '—'}
-          detail={overview ? `${overview.metrics.toLocaleString()} metrics · ${overview.logs.toLocaleString()} logs` : 'Loading…'}
-        />
-      </section>
-
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-line bg-surface p-4">
-        <div role="tablist" aria-label="Admin sections" className="flex flex-wrap gap-1.5">
+      {/* Action Tabs + Maintenance Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Admin sections"
+          className="inline-flex rounded-md border border-zinc-800 bg-[#0d0d0f] p-0.5"
+        >
           {[
             { id: 'users', label: `Users (${users.length})` },
             { id: 'servers', label: `Servers (${servers.length})` },
             { id: 'incidents', label: `Incidents (${incidents.length})` },
-          ].map((tab) => {
-            const active = section === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSection(tab.id)}
-                className={`rounded-sm border px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-                  active
-                    ? 'border-zinc-100 bg-zinc-100 font-semibold text-zinc-950'
-                    : 'border-line bg-surface-inset text-fg-secondary hover:text-fg'
-                }`}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {retentionResult ? (
-            <span role="status" className="font-mono text-[11px] text-emerald-400">
-              Pruned: {retentionResult.metrics_deleted} metrics, {retentionResult.logs_deleted} logs, {retentionResult.incidents_deleted} incidents, {retentionResult.sessions_deleted} sessions
-            </span>
-          ) : null}
-          <button
-            type="button"
-            disabled={isRunningRetention}
-            onClick={handleRunRetention}
-            className="rounded-sm border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-xs text-fg transition-colors hover:border-zinc-500 disabled:opacity-40 cursor-pointer"
-          >
-            {isRunningRetention ? 'Pruning…' : 'Run DB Retention Now'}
-          </button>
-        </div>
-      </section>
-
-      {section === 'users' ? (
-        <div className="space-y-4">
-          <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-2.5 rounded-sm border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-5">
-            <input
-              type="email"
-              required
-              aria-label="New user email"
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              placeholder="user@company.com"
-              className="rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-            <input
-              type="password"
-              required
-              minLength={8}
-              aria-label="New user password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Password (min 8 chars)"
-              className="rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-            <input
-              type="text"
-              aria-label="New user display name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Name (optional)"
-              className="rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-            <select
-              aria-label="New user role"
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value)}
-              className="rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none cursor-pointer"
-            >
-              <option value="user">user</option>
-              <option value="admin">admin</option>
-            </select>
+          ].map((tab) => (
             <button
-              type="submit"
-              disabled={isCreatingUser || !newEmail.trim() || newPassword.length < 8}
-              className="rounded-sm bg-zinc-100 px-4 py-1.5 font-mono text-xs font-semibold uppercase text-zinc-950 hover:bg-white disabled:opacity-40 cursor-pointer"
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={section === tab.id}
+              onClick={() => setSection(tab.id)}
+              className={`rounded px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                section === tab.id
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
             >
-              {isCreatingUser ? 'Creating…' : 'Create User'}
+              {tab.label}
             </button>
-          </form>
-
-          {users.length === 0 ? (
-            <EmptyState title="No users found" description="Create a user above or enable ALLOW_SIGNUP=true." />
-          ) : (
-            <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  <th scope="col" className="px-4 py-3">User</th>
-                  <th scope="col" className="px-4 py-3">Role</th>
-                  <th scope="col" className="px-4 py-3">Discord</th>
-                  <th scope="col" className="px-4 py-3 text-right">Servers</th>
-                  <th scope="col" className="px-4 py-3 text-right">Open Inc.</th>
-                  <th scope="col" className="px-4 py-3 text-right">Joined</th>
-                  <th scope="col" className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line font-mono text-xs">
-                {users.map((u) => {
-                  const isSelf = currentUser?.id === u.id
-                  return (
-                    <tr key={u.id} className="hover:bg-surface-elevated/60">
-                      <td className="px-4 py-3">
-                        <div className="font-sans font-medium text-fg">{u.email}</div>
-                        <div className="text-[11px] text-fg-muted">
-                          {u.name || '—'} · {u.id}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge value={u.role === 'admin' ? 'CRITICAL' : 'INFO'} />
-                        <span className="ml-2 text-[11px] uppercase text-fg-secondary">
-                          {u.role}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-fg-secondary">
-                        {u.discord_configured ? 'Configured' : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-fg-secondary">
-                        {u.server_count}
-                      </td>
-                      <td className={`px-4 py-3 text-right tabular-nums ${u.open_incident_count > 0 ? 'text-red-400' : 'text-fg-secondary'}`}>
-                        {u.open_incident_count}
-                      </td>
-                      <td className="px-4 py-3 text-right text-fg-muted">
-                        {formatTimestamp(u.created_at)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {isSelf ? (
-                          <span className="text-[11px] text-fg-muted">Current admin</span>
-                        ) : (
-                          <div className="inline-flex gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isUpdatingRole}
-                              onClick={() => handleToggleRole(u)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-fg-secondary hover:border-zinc-500 hover:text-fg disabled:opacity-40 cursor-pointer"
-                            >
-                              {u.role === 'admin' ? 'Demote' : 'Make Admin'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeletingUser}
-                              onClick={() => handleDeleteUser(u)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-red-400 hover:border-red-900 hover:bg-red-950/40 disabled:opacity-40 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-            </div>
-          )}
+          ))}
         </div>
-      ) : null}
 
-      {section === 'servers' ? (
-        servers.length === 0 ? (
-          <EmptyState title="No servers registered" description="Servers across all accounts will appear here." />
-        ) : (
-          <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  <th scope="col" className="px-4 py-3">Host</th>
-                  <th scope="col" className="px-4 py-3">Owner</th>
-                  <th scope="col" className="px-4 py-3">Status</th>
-                  <th scope="col" className="px-4 py-3">Preset</th>
-                  <th scope="col" className="px-4 py-3 text-right">Open Inc.</th>
-                  <th scope="col" className="px-4 py-3 text-right">Last Seen</th>
-                  <th scope="col" className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line font-mono text-xs">
-                {servers.map((srv) => (
-                  <tr key={srv.id} className="hover:bg-surface-elevated/60">
-                    <td className="px-4 py-3">
-                      <div className="font-sans font-medium text-fg">{srv.name}</div>
-                      <div className="text-[11px] text-fg-muted">{srv.id}</div>
-                    </td>
-                    <td className="px-4 py-3 text-fg-secondary">{srv.owner_email}</td>
-                    <td className="px-4 py-3">
-                      <StatusBadge value={srv.online ? 'ONLINE' : 'OFFLINE'} />
-                    </td>
-                    <td className="px-4 py-3 uppercase text-fg-secondary">
-                      {srv.preset} · v{srv.config_version}
-                    </td>
-                    <td className={`px-4 py-3 text-right tabular-nums ${srv.open_incident_count > 0 ? 'text-red-400' : 'text-fg-secondary'}`}>
-                      {srv.open_incident_count}
-                    </td>
-                    <td className="px-4 py-3 text-right text-fg-muted">
-                      {srv.last_seen_at ? formatRelativeTime(srv.last_seen_at) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={isDeletingServer}
-                        onClick={() => handleDeleteServer(srv)}
-                        className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-red-400 hover:border-red-900 hover:bg-red-950/40 disabled:opacity-40 cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setConfirmRetention(true)}
+          >
+            <Database className="h-3.5 w-3.5" aria-hidden="true" />
+            Run Retention Prune
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Create User
+          </Button>
+        </div>
+      </div>
 
-      {section === 'incidents' ? (
-        incidents.length === 0 ? (
-          <EmptyState title="No incidents recorded" description="Incidents across all users will appear here." />
-        ) : (
-          <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  <th scope="col" className="px-4 py-3">Detected At</th>
-                  <th scope="col" className="px-4 py-3">Status</th>
-                  <th scope="col" className="px-4 py-3">Severity</th>
-                  <th scope="col" className="px-4 py-3">Rule Type</th>
-                  <th scope="col" className="px-4 py-3">Host</th>
-                  <th scope="col" className="px-4 py-3">Owner</th>
-                  <th scope="col" className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line font-mono text-xs">
-                {incidents.map((inc) => (
-                  <tr key={inc.id} className="hover:bg-surface-elevated/60">
-                    <td className="whitespace-nowrap px-4 py-3 text-fg-secondary">
-                      {formatTimestamp(inc.detected_at)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge value={inc.status} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge value={inc.severity} />
-                    </td>
-                    <td className="px-4 py-3 text-fg">{inc.type}</td>
-                    <td className="px-4 py-3 font-sans text-fg-secondary">{inc.server_name}</td>
-                    <td className="px-4 py-3 text-fg-muted">{inc.owner_email}</td>
-                    <td className="px-4 py-3 text-right">
-                      {inc.status !== 'solved' ? (
-                        <button
-                          type="button"
-                          disabled={isResolving}
-                          onClick={() => resolveIncident(inc.id)}
-                          className="rounded-sm border border-zinc-700 bg-surface-inset px-2.5 py-0.5 text-[11px] font-medium text-emerald-400 hover:border-zinc-500 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-                        >
-                          Resolve
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-fg-muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* Users Table */}
+      {section === 'users' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>User Accounts</CardTitle>
+            <CardDescription>Provision operators and manage admin privileges</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {usersQ.isLoading ? (
+              <div className="p-4">
+                <TableSkeleton rows={5} cols={6} />
+              </div>
+            ) : usersQ.isError ? (
+              <div className="p-4">
+                <ErrorBanner
+                  title="Failed to load users"
+                  message={formatApiError(usersQ.error)}
+                  onRetry={usersQ.refetch}
+                />
+              </div>
+            ) : users.length === 0 ? (
+              <div className="p-4">
+                <EmptyState title="No users found" />
+              </div>
+            ) : (
+              <TableContainer className="border-0 rounded-none">
+                <Table>
+                  <TableHead>
+                    <tr>
+                      <th scope="col" className="px-3.5 py-2.5">User</th>
+                      <th scope="col" className="px-3.5 py-2.5">Role</th>
+                      <th scope="col" className="px-3.5 py-2.5">Discord</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Servers</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Open Inc</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </TableHead>
+                  <tbody className="divide-y divide-zinc-800/70">
+                    {users.map((u) => {
+                      const isSelf = u.id === currentUserId;
+                      return (
+                        <tr key={u.id} className="hover:bg-zinc-900/40">
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-medium text-zinc-100">
+                              {u.name || '—'}
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-500">
+                              {u.email}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2.5">
+                            <StatusBadge value={u.role} />
+                          </td>
+                          <td className="px-3.5 py-2.5 text-zinc-400">
+                            {u.discord_configured ? 'Configured' : 'Not set'}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono text-zinc-200 tabular-nums">
+                            {u.server_count}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono text-zinc-200 tabular-nums">
+                            {u.open_incident_count}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                disabled={isSelf}
+                                onClick={() => handleRoleToggle(u)}
+                              >
+                                {u.role === 'admin' ? 'Demote' : 'Make Admin'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                disabled={isSelf}
+                                aria-label={`Delete user ${u.email}`}
+                                className="text-red-400 hover:text-red-300"
+                                onClick={() => setConfirmUserDelete(u)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Admin Servers Table */}
+      {section === 'servers' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>All Workspace Servers</CardTitle>
+            <CardDescription>Global view across all account owners</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {serversQ.isLoading ? (
+              <div className="p-4">
+                <TableSkeleton rows={5} cols={5} />
+              </div>
+            ) : serversQ.isError ? (
+              <div className="p-4">
+                <ErrorBanner
+                  title="Failed to load global servers"
+                  message={formatApiError(serversQ.error)}
+                  onRetry={serversQ.refetch}
+                />
+              </div>
+            ) : servers.length === 0 ? (
+              <div className="p-4">
+                <EmptyState title="No registered servers across workspace" />
+              </div>
+            ) : (
+              <TableContainer className="border-0 rounded-none">
+                <Table>
+                  <TableHead>
+                    <tr>
+                      <th scope="col" className="px-3.5 py-2.5">Server</th>
+                      <th scope="col" className="px-3.5 py-2.5">Owner</th>
+                      <th scope="col" className="px-3.5 py-2.5">Status</th>
+                      <th scope="col" className="px-3.5 py-2.5">Preset</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Open Inc</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </TableHead>
+                  <tbody className="divide-y divide-zinc-800/70">
+                    {servers.map((srv) => (
+                      <tr key={srv.id} className="hover:bg-zinc-900/40">
+                        <td className="px-3.5 py-2.5 font-medium text-zinc-100">
+                          {srv.name}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-zinc-400">
+                          {srv.owner_email}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <StatusBadge value={srv.online ? 'online' : 'offline'} />
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-zinc-400">
+                          {srv.preset} (v{srv.config_version})
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono text-zinc-200 tabular-nums">
+                          {srv.open_incident_count}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Delete server ${srv.name}`}
+                            className="text-red-400 hover:text-red-300"
+                            onClick={() => setConfirmServerDelete(srv)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Admin Incidents Table */}
+      {section === 'incidents' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>All Workspace Incidents</CardTitle>
+            <CardDescription>Global incident feed across all accounts</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {incidentsQ.isLoading ? (
+              <div className="p-4">
+                <TableSkeleton rows={5} cols={5} />
+              </div>
+            ) : incidentsQ.isError ? (
+              <div className="p-4">
+                <ErrorBanner
+                  title="Failed to load global incidents"
+                  message={formatApiError(incidentsQ.error)}
+                  onRetry={incidentsQ.refetch}
+                />
+              </div>
+            ) : incidents.length === 0 ? (
+              <div className="p-4">
+                <EmptyState icon={CheckCircle2} title="No incidents in workspace" />
+              </div>
+            ) : (
+              <TableContainer className="border-0 rounded-none">
+                <Table>
+                  <TableHead>
+                    <tr>
+                      <th scope="col" className="px-3.5 py-2.5">Type</th>
+                      <th scope="col" className="px-3.5 py-2.5">Server / Owner</th>
+                      <th scope="col" className="px-3.5 py-2.5">Severity</th>
+                      <th scope="col" className="px-3.5 py-2.5">Status</th>
+                      <th scope="col" className="px-3.5 py-2.5">Detected</th>
+                      <th scope="col" className="px-3.5 py-2.5 text-right">Action</th>
+                    </tr>
+                  </TableHead>
+                  <tbody className="divide-y divide-zinc-800/70">
+                    {incidents.map((inc) => (
+                      <tr key={inc.id} className="hover:bg-zinc-900/40">
+                        <td className="px-3.5 py-2.5 font-mono text-zinc-100">
+                          {inc.type}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <div className="text-zinc-200">{inc.server_name}</div>
+                          <div className="font-mono text-[10px] text-zinc-500">
+                            {inc.owner_email}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <StatusBadge value={inc.severity} />
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <StatusBadge value={inc.status} />
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-zinc-400">
+                          {formatTime(inc.detected_at)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          {inc.status !== 'solved' ? (
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              disabled={isResolving}
+                              onClick={() => handleResolveIncident(inc.id)}
+                            >
+                              Resolve
+                            </Button>
+                          ) : (
+                            <span className="text-[11px] text-zinc-500">Resolved</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Create User Modal */}
+      <Dialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Provision User Account"
+        description="Creates an account immediately regardless of ALLOW_SIGNUP."
+      >
+        <form onSubmit={handleCreateUser} className="space-y-4">
+          <Input
+            label="Email Address"
+            type="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            required
+          />
+          <Input
+            label="Initial Password"
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            hint="8 to 72 characters"
+            required
+          />
+          <Input
+            label="Display Name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
+          <Select
+            label="Role"
+            value={newRole}
+            onChange={(e) => setNewRole(e.target.value)}
+            options={[
+              { value: 'user', label: 'Operator (user)' },
+              { value: 'admin', label: 'Administrator (admin)' },
+            ]}
+          />
+          {createErr && <ErrorBanner title="Create failed" message={createErr} />}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={isCreatingUser}>
+              Create Account
+            </Button>
           </div>
-        )
-      ) : null}
+        </form>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmUserDelete)}
+        onClose={() => setConfirmUserDelete(null)}
+        onConfirm={handleDeleteUser}
+        title={`Delete user ${confirmUserDelete?.email}?`}
+        description="Permanently deletes this user, their sessions, and their owned servers."
+        confirmLabel="Delete User"
+        isLoading={isDeletingUser}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmServerDelete)}
+        onClose={() => setConfirmServerDelete(null)}
+        onConfirm={handleDeleteServer}
+        title={`Delete server ${confirmServerDelete?.name}?`}
+        description="Permanently removes this server and its stored metrics, logs, and incidents."
+        confirmLabel="Delete Server"
+        isLoading={isDeletingServer}
+      />
+
+      <ConfirmDialog
+        open={confirmRetention}
+        onClose={() => setConfirmRetention(false)}
+        onConfirm={handleRetention}
+        title="Run database retention cleanup?"
+        description="Deletes expired sessions and telemetry/logs/incidents older than the backend's configured retention periods."
+        confirmLabel="Run Retention Sweep"
+        confirmVariant="primary"
+        isLoading={isPruning}
+      />
     </div>
-  )
+  );
 }

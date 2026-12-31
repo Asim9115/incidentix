@@ -1,259 +1,414 @@
-import { Fragment, useMemo, useState } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
-import { EmptyState } from '../components/common/EmptyState'
-import { StatusBadge } from '../components/common/StatusBadge'
+import { ChevronDown, ChevronRight, FileText, Search } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
 import {
-  setLogSearchQuery,
-  setLogServiceFilter,
-  setLogSeverityFilter,
-} from '../store/slices/consoleSlice'
+  useGetLogsQuery,
+  useGetServersQuery,
+  useLazyGetLogsQuery,
+} from '../store/api/incidentixApi';
+import { EMPTY_ARRAY, formatApiError, formatTime } from '../utils/formatters';
 import {
-  formatTimestamp,
-  getServerName,
-  parseJsonSafe,
-} from '../utils/formatters'
+  Button,
+  Card,
+  CardContent,
+  EmptyState,
+  ErrorBanner,
+  Input,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableSkeleton,
+} from '../components/ui';
 
-const SEVERITIES = ['ALL', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+const TIME_WINDOWS = [
+  { value: 'all', label: 'Any loaded time' },
+  { value: '15m', label: 'Last 15m (client filter)' },
+  { value: '1h', label: 'Last 1h (client filter)' },
+  { value: '24h', label: 'Last 24h (client filter)' },
+];
 
-export function LogsPage({ servers, logs }) {
-  const dispatch = useDispatch()
-  const { logSeverityFilter, logServiceFilter, logSearchQuery } = useSelector(
-    (state) => state.console,
-  )
-  const [expandedId, setExpandedId] = useState(null)
-  const [copiedId, setCopiedId] = useState('')
+export function LogsPage() {
+  const [serverId, setServerId] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [service, setService] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [timeWindow, setTimeWindow] = useState('all');
+  const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
+  const [limit, setLimit] = useState(100);
+  const [expandedId, setExpandedId] = useState(null);
 
-  const services = useMemo(() => {
-    const unique = new Set()
-    for (const entry of logs) {
-      if (entry.service) unique.add(entry.service)
+  const [olderPages, setOlderPages] = useState([]);
+  const [hasMoreOlder, setHasMoreOlder] = useState(true);
+  const [olderError, setOlderError] = useState('');
+
+  const serversQ = useGetServersQuery(undefined, { pollingInterval: 10000 });
+  const servers = serversQ.data ?? EMPTY_ARRAY;
+
+  const serverLookup = useMemo(() => {
+    const map = {};
+    for (const s of servers) map[s.id] = s.name;
+    return map;
+  }, [servers]);
+
+  const logsQ = useGetLogsQuery({
+    serverId,
+    severity,
+    service: service.trim(),
+    q: appliedSearch,
+    limit,
+  });
+  const [fetchOlderLogs, { isFetching: isLoadingOlder }] = useLazyGetLogsQuery();
+
+  const resetPagination = () => {
+    setOlderPages([]);
+    setHasMoreOlder(true);
+    setOlderError('');
+    setExpandedId(null);
+  };
+
+  const firstPage = logsQ.data ?? EMPTY_ARRAY;
+
+  const combinedLogs = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const entry of [...firstPage, ...olderPages]) {
+      if (!entry || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      out.push(entry);
     }
-    return ['ALL', ...Array.from(unique).sort()]
-  }, [logs])
+    if (timeWindow === 'all') return out;
+    const msMap = {
+      '15m': 15 * 60 * 1000,
+      '1h': 60 * 60 * 1000,
+      '24h': 24 * 60 * 60 * 1000,
+    };
+    const cutoff = windowAnchor - (msMap[timeWindow] || 0);
+    return out.filter((item) => {
+      const ts = new Date(item.timestamp).getTime();
+      return Number.isFinite(ts) && ts >= cutoff;
+    });
+  }, [firstPage, olderPages, timeWindow, windowAnchor]);
 
-  const filteredLogs = useMemo(() => {
-    const q = logSearchQuery.trim().toLowerCase()
-    return logs.filter((entry) => {
-      if (logSeverityFilter !== 'ALL') {
-        const sev = entry.severity
-        if (logSeverityFilter === 'WARNING') {
-          if (sev !== 'WARNING' && sev !== 'WARN') return false
-        } else if (sev !== logSeverityFilter) {
-          return false
-        }
-      }
-      if (logServiceFilter !== 'ALL' && entry.service !== logServiceFilter) {
-        return false
-      }
-      if (q) {
-        const hay = `${entry.message} ${entry.service} ${entry.source}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [logs, logSeverityFilter, logServiceFilter, logSearchQuery])
+  const oldestCursor = useMemo(() => {
+    const source = olderPages.length > 0 ? olderPages : firstPage;
+    if (source.length === 0) return null;
+    return source[source.length - 1]?.timestamp || null;
+  }, [firstPage, olderPages]);
 
-  const hasFilters =
-    logSeverityFilter !== 'ALL' || logServiceFilter !== 'ALL' || logSearchQuery.trim() !== ''
+  const canLoadMore =
+    !logsQ.isLoading &&
+    !logsQ.isError &&
+    firstPage.length > 0 &&
+    hasMoreOlder &&
+    Boolean(oldestCursor);
 
-  const clearLogFilters = () => {
-    dispatch(setLogSeverityFilter('ALL'))
-    dispatch(setLogServiceFilter('ALL'))
-    dispatch(setLogSearchQuery(''))
-  }
-
-  const copyPayload = async (id, payload) => {
+  const handleLoadOlder = async () => {
+    if (!oldestCursor || isLoadingOlder) return;
+    setOlderError('');
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
-      setCopiedId(id)
-      setTimeout(() => setCopiedId(''), 1800)
-    } catch {
-      // Ignore clipboard failures
+      const batch = await fetchOlderLogs({
+        serverId,
+        severity,
+        service: service.trim(),
+        q: appliedSearch,
+        before: oldestCursor,
+        limit,
+      }).unwrap();
+      if (!Array.isArray(batch) || batch.length === 0) {
+        setHasMoreOlder(false);
+        return;
+      }
+      setOlderPages((prev) => [...prev, ...batch]);
+      if (batch.length < limit) {
+        setHasMoreOlder(false);
+      }
+    } catch (err) {
+      setOlderError(formatApiError(err, 'Failed to load older logs.'));
     }
-  }
+  };
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    resetPagination();
+    setAppliedSearch(searchInput.trim());
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-sm border border-line bg-surface p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div role="group" aria-label="Filter logs by severity" className="flex flex-wrap items-center gap-1.5">
-          {SEVERITIES.map((sev) => {
-            const active = logSeverityFilter === sev
-            return (
-              <button
-                key={sev}
-                type="button"
-                aria-pressed={active}
-                onClick={() => dispatch(setLogSeverityFilter(sev))}
-                className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-colors cursor-pointer ${
-                  active
-                    ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                    : 'border-line bg-surface-inset text-fg-secondary hover:border-line-strong hover:text-fg'
-                }`}
-              >
-                {sev === 'WARNING' ? 'WARN' : sev}
-              </button>
-            )
-          })}
-        </div>
+    <div className="space-y-5">
+      {/* Filter Controls */}
+      <Card>
+        <CardContent>
+          <form onSubmit={handleSearchSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <Select
+                label="Server"
+                value={serverId}
+                onChange={(e) => {
+                  resetPagination();
+                  setServerId(e.target.value);
+                }}
+                options={[
+                  { value: '', label: 'All servers' },
+                  ...servers.map((s) => ({ value: s.id, label: s.name })),
+                ]}
+              />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="log-service-filter" className="sr-only">
-            Filter by service
-          </label>
-          <select
-            id="log-service-filter"
-            value={logServiceFilter}
-            onChange={(e) => dispatch(setLogServiceFilter(e.target.value))}
-            className="rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none cursor-pointer"
-          >
-            {services.map((svc) => (
-              <option key={svc} value={svc}>
-                {svc === 'ALL' ? 'All Services' : svc}
-              </option>
-            ))}
-          </select>
+              <Select
+                label="Severity"
+                value={severity}
+                onChange={(e) => {
+                  resetPagination();
+                  setSeverity(e.target.value);
+                }}
+                options={[
+                  { value: '', label: 'All severities' },
+                  { value: 'emerg', label: 'Emergency' },
+                  { value: 'alert', label: 'Alert' },
+                  { value: 'crit', label: 'Critical' },
+                  { value: 'error', label: 'Error' },
+                  { value: 'warn', label: 'Warning' },
+                  { value: 'notice', label: 'Notice' },
+                  { value: 'info', label: 'Info' },
+                  { value: 'debug', label: 'Debug' },
+                ]}
+              />
 
-          <label htmlFor="log-search-input" className="sr-only">
-            Search log entries
-          </label>
-          <input
-            id="log-search-input"
-            data-search-input="true"
-            type="search"
-            value={logSearchQuery}
-            onChange={(e) => dispatch(setLogSearchQuery(e.target.value))}
-            placeholder="Search message, service… (/)"
-            className="w-full rounded-sm border border-line bg-surface-inset px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none sm:w-64"
-          />
+              <Input
+                label="Service"
+                placeholder="nginx, sshd, systemd..."
+                value={service}
+                onChange={(e) => {
+                  resetPagination();
+                  setService(e.target.value);
+                }}
+              />
 
-          {hasFilters ? (
-            <button
-              type="button"
-              onClick={clearLogFilters}
-              className="rounded border border-line bg-surface-elevated px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary hover:text-fg cursor-pointer"
-            >
-              Reset
-            </button>
-          ) : null}
-        </div>
-      </div>
+              <Select
+                label="Time Filter"
+                value={timeWindow}
+                onChange={(e) => {
+                  setTimeWindow(e.target.value);
+                  setWindowAnchor(Date.now());
+                }}
+                options={TIME_WINDOWS}
+              />
 
-      <div className="font-mono text-[11px] text-fg-muted">
-        Showing <span className="text-fg">{filteredLogs.length}</span> of{' '}
-        <span className="text-fg">{logs.length}</span> loaded entries
-      </div>
+              <div className="sm:col-span-2">
+                <Input
+                  label="Search Message (q)"
+                  placeholder="timeout, 502, oom-killer..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  rightSlot={
+                    <button
+                      type="submit"
+                      aria-label="Run log search"
+                      className="rounded p-1 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                    >
+                      <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  }
+                />
+              </div>
+            </div>
 
-      {filteredLogs.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400 tabular-nums">
+                <span>
+                  Loaded: <strong className="text-zinc-100">{combinedLogs.length}</strong> entries
+                </span>
+                <Select
+                  aria-label="Page batch size"
+                  value={String(limit)}
+                  onChange={(e) => {
+                    resetPagination();
+                    setLimit(Number(e.target.value));
+                  }}
+                  className="w-28"
+                  options={[
+                    { value: '50', label: '50 / page' },
+                    { value: '100', label: '100 / page' },
+                    { value: '200', label: '200 / page' },
+                    { value: '500', label: '500 / page' },
+                  ]}
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                {(serverId || severity || service || appliedSearch || searchInput || timeWindow !== 'all') && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      resetPagination();
+                      setServerId('');
+                      setSeverity('');
+                      setService('');
+                      setSearchInput('');
+                      setAppliedSearch('');
+                      setTimeWindow('all');
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                )}
+                <Button type="submit" variant="secondary" size="xs">
+                  Apply Search
+                </Button>
+              </div>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Log Stream Table */}
+      {logsQ.isLoading ? (
+        <TableSkeleton rows={8} cols={5} />
+      ) : logsQ.isError ? (
+        <ErrorBanner
+          title="Could not fetch logs"
+          message={formatApiError(logsQ.error)}
+          onRetry={logsQ.refetch}
+        />
+      ) : combinedLogs.length === 0 ? (
         <EmptyState
-          title="No matching log entries"
-          description="Adjust severity, service, or search filters, or wait for the agent to post normalized journal entries."
-          action={
-            hasFilters ? (
-              <button
-                type="button"
-                onClick={clearLogFilters}
-                className="rounded-sm border border-line-strong bg-surface-elevated px-3 py-1.5 font-mono text-xs text-fg hover:border-zinc-500 cursor-pointer"
-              >
-                Reset Filters
-              </button>
-            ) : null
-          }
+          icon={FileText}
+          title="No log entries matched"
+          description="Adjust severity, service, or text filters, or load older logs if available."
         />
       ) : (
-        <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                <th scope="col" className="px-4 py-3">Timestamp</th>
-                <th scope="col" className="px-4 py-3">Severity</th>
-                <th scope="col" className="px-4 py-3">Host</th>
-                <th scope="col" className="px-4 py-3">Service</th>
-                <th scope="col" className="px-4 py-3">Message</th>
-                <th scope="col" className="px-4 py-3 text-right">Payload</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line font-mono text-xs">
-              {filteredLogs.map((entry) => {
-                const isExpanded = expandedId === entry.id
-                const parsedData = parseJsonSafe(entry.data)
-
-                return (
-                  <Fragment key={entry.id}>
-                    <tr
-                      className={`transition-colors ${
-                        isExpanded ? 'bg-surface-elevated/80' : 'hover:bg-surface-elevated/50'
-                      }`}
-                    >
-                      <td className="whitespace-nowrap px-4 py-2.5 text-fg-secondary">
-                        {formatTimestamp(entry.timestamp)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5">
-                        <StatusBadge value={entry.severity} />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-sans text-fg">
-                        {getServerName(servers, entry.serverId)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-fg-secondary">
-                        {entry.service || entry.source || '—'}
-                      </td>
-                      <td className="max-w-xl truncate px-4 py-2.5 text-fg">
-                        {entry.message}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          aria-label={`${isExpanded ? 'Hide' : 'Inspect'} JSON payload for log ${entry.id}`}
-                          onClick={() => setExpandedId(isExpanded ? null : entry.id)}
-                          className="rounded border border-line bg-surface-inset px-2 py-0.5 text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
-                        >
-                          {isExpanded ? 'Hide' : 'JSON'}
-                        </button>
-                      </td>
-                    </tr>
-                    {isExpanded ? (
-                      <tr className="bg-surface-inset">
-                        <td colSpan={6} className="border-t border-line p-4">
-                          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                            <div className="grid flex-1 grid-cols-2 gap-3 text-[11px] sm:grid-cols-4">
-                              <div>
-                                <span className="text-fg-muted uppercase">Source: </span>
-                                <span className="text-fg">{entry.source || '—'}</span>
-                              </div>
-                              <div>
-                                <span className="text-fg-muted uppercase">Hostname: </span>
-                                <span className="text-fg">{parsedData?.hostname || '—'}</span>
-                              </div>
-                              <div>
-                                <span className="text-fg-muted uppercase">PID: </span>
-                                <span className="text-fg">{parsedData?.pid || '—'}</span>
-                              </div>
-                              <div className="truncate">
-                                <span className="text-fg-muted uppercase">Cursor: </span>
-                                <span className="text-fg">{entry.cursor || '—'}</span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => copyPayload(entry.id, parsedData ?? entry.data)}
-                              className="shrink-0 rounded border border-line bg-surface px-2.5 py-1 text-[11px] text-fg-secondary hover:border-line-strong hover:text-fg cursor-pointer"
-                            >
-                              {copiedId === entry.id ? 'Copied' : 'Copy JSON'}
-                            </button>
+        <div className="space-y-3">
+          <TableContainer>
+            <Table>
+              <TableHead>
+                <tr>
+                  <th scope="col" className="w-8 px-2.5 py-2.5" aria-label="Expand" />
+                  <th scope="col" className="px-3 py-2.5">Timestamp</th>
+                  <th scope="col" className="px-3 py-2.5">Severity</th>
+                  <th scope="col" className="px-3 py-2.5">Server / Service</th>
+                  <th scope="col" className="px-3 py-2.5">Message</th>
+                </tr>
+              </TableHead>
+              <tbody className="divide-y divide-zinc-800/70">
+                {combinedLogs.map((entry) => {
+                  const isExpanded = expandedId === entry.id;
+                  return (
+                    <Fragment key={entry.id}>
+                      <tr
+                        className="hover:bg-zinc-900/40 cursor-pointer"
+                        onClick={() =>
+                          setExpandedId((prev) => (prev === entry.id ? null : entry.id))
+                        }
+                      >
+                        <td className="px-2.5 py-2.5 text-zinc-500">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? 'Collapse log details' : 'Expand log details'}
+                            className="rounded p-0.5 hover:text-zinc-200 cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                          {formatTime(entry.timestamp)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          <StatusBadge value={entry.severity || 'info'} />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          <div className="font-medium text-zinc-200">
+                            {serverLookup[entry.server_id] || entry.server_id}
                           </div>
-                          <pre className="max-h-72 overflow-auto rounded border border-line bg-canvas p-3 text-[11px] leading-relaxed text-fg-secondary">
-                            {JSON.stringify(parsedData ?? entry.data, null, 2)}
-                          </pre>
+                          <div className="font-mono text-[10px] text-zinc-500">
+                            {entry.service || entry.source || 'system'}
+                          </div>
+                        </td>
+                        <td className="max-w-xl px-3 py-2.5 font-mono text-[11px] text-zinc-300">
+                          <div className="truncate">{entry.message || '—'}</div>
                         </td>
                       </tr>
-                    ) : null}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          </table>
+
+                      {isExpanded && (
+                        <tr className="bg-[#09090b]">
+                          <td colSpan={5} className="px-4 py-3">
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                              <div className="space-y-1 text-[11px]">
+                                <div className="text-zinc-500">
+                                  Log ID:{' '}
+                                  <span className="font-mono text-zinc-300">{entry.id}</span>
+                                </div>
+                                <div className="text-zinc-500">
+                                  Source:{' '}
+                                  <span className="font-mono text-zinc-300">
+                                    {entry.source || '—'}
+                                  </span>
+                                </div>
+                                <div className="text-zinc-500">
+                                  Hostname:{' '}
+                                  <span className="font-mono text-zinc-300">
+                                    {entry.data?.hostname || '—'}
+                                  </span>
+                                </div>
+                                <div className="text-zinc-500">
+                                  Cursor:{' '}
+                                  <span className="font-mono text-zinc-300 break-all">
+                                    {entry.cursor || '—'}
+                                  </span>
+                                </div>
+                              </div>
+                              <div>
+                                <div className="mb-1 text-[11px] font-medium text-zinc-400">
+                                  Structured Metadata (data)
+                                </div>
+                                <pre className="max-h-48 overflow-auto rounded border border-zinc-800 bg-[#111113] p-2.5 font-mono text-[11px] text-zinc-300">
+                                  {JSON.stringify(entry.data || {}, null, 2)}
+                                </pre>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </TableContainer>
+
+          {olderError && (
+            <ErrorBanner
+              title="Pagination error"
+              message={olderError}
+              onRetry={handleLoadOlder}
+            />
+          )}
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] text-zinc-500">
+              Cursor pagination uses backend <code className="text-zinc-400">before</code> timestamp.
+            </span>
+            {canLoadMore ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleLoadOlder}
+                isLoading={isLoadingOlder}
+              >
+                Load Older Logs
+              </Button>
+            ) : (
+              <span className="text-[11px] text-zinc-600">End of matching log history</span>
+            )}
+          </div>
         </div>
       )}
     </div>
-  )
+  );
 }

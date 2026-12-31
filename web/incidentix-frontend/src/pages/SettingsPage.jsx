@@ -1,155 +1,192 @@
-import { useEffect, useState } from 'react'
-import { ErrorBanner } from '../components/common/ErrorBanner'
+import { BellRing, Save, Send } from 'lucide-react';
+import { useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import {
+  useGetMeQuery,
   useTestWebhookMutation,
   useUpdateMeMutation,
-} from '../store/api/incidentixApi'
+} from '../store/api/incidentixApi';
+import { updateUser } from '../store/slices/consoleSlice';
+import { pushToast } from '../store/slices/toastSlice';
+import { formatApiError, formatTime } from '../utils/formatters';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  ErrorBanner,
+  Input,
+  Skeleton,
+  StatusBadge,
+} from '../components/ui';
 
-export function SettingsPage({ user }) {
-  const [name, setName] = useState('')
-  const [discordWebhookUrl, setDiscordWebhookUrl] = useState('')
-  const [discordUserId, setDiscordUserId] = useState('')
-  const [statusMessage, setStatusMessage] = useState('')
+function ProfileNotificationForm({ profile }) {
+  const dispatch = useDispatch();
+  const [updateMe, { isLoading: isSaving }] = useUpdateMeMutation();
+  const [testWebhook, { isLoading: isTesting }] = useTestWebhookMutation();
 
-  const [updateMe, { isLoading: isSaving, error: saveError }] = useUpdateMeMutation()
-  const [testWebhook, { isLoading: isTesting, error: testError }] =
-    useTestWebhookMutation()
-
-  useEffect(() => {
-    if (!user) return
-    setName(user.name || '')
-    setDiscordWebhookUrl(user.discord_webhook_url || '')
-    setDiscordUserId(user.discord_user_id || '')
-  }, [user])
+  const [name, setName] = useState(profile?.name || '');
+  const [discordUserId, setDiscordUserId] = useState(profile?.discord_user_id || '');
+  const [discordWebhookUrl, setDiscordWebhookUrl] = useState(
+    profile?.discord_webhook_url || ''
+  );
+  const [formError, setFormError] = useState('');
 
   const handleSave = async (e) => {
-    e.preventDefault()
-    setStatusMessage('')
+    e.preventDefault();
+    setFormError('');
     try {
-      await updateMe({
+      const res = await updateMe({
         name: name.trim(),
-        discord_webhook_url: discordWebhookUrl.trim(),
         discord_user_id: discordUserId.trim(),
-      }).unwrap()
-      setStatusMessage('Settings saved.')
-    } catch {
-      // Handled via saveError
+        discord_webhook_url: discordWebhookUrl.trim(),
+      }).unwrap();
+      if (res?.user) {
+        dispatch(updateUser(res.user));
+      }
+      dispatch(pushToast({ type: 'success', title: 'Profile & alert settings saved' }));
+    } catch (err) {
+      setFormError(formatApiError(err, 'Failed to save settings.'));
     }
-  }
+  };
 
-  const handleTest = async () => {
-    setStatusMessage('')
+  const handleTestWebhook = async () => {
     try {
-      await testWebhook().unwrap()
-      setStatusMessage('Test alert sent to Discord.')
-    } catch {
-      // Handled via testError
+      await testWebhook().unwrap();
+      dispatch(
+        pushToast({
+          type: 'success',
+          title: 'Test alert delivered',
+          description: 'Discord accepted your configured webhook payload.',
+        })
+      );
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Webhook test failed',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
+  };
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <section className="rounded-sm border border-line bg-surface p-5">
-        <div className="border-b border-line pb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg">
-            Account &amp; Discord Alerts
-          </h2>
-          <p className="mt-1 text-xs text-fg-secondary">
-            Alerts are sent privately to your own Discord channel webhook whenever one of your servers opens or resolves an incident.
-          </p>
+    <Card>
+      <CardHeader
+        action={
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={handleTestWebhook}
+            isLoading={isTesting}
+            disabled={!discordWebhookUrl.trim()}
+          >
+            <Send className="h-3 w-3" aria-hidden="true" />
+            Test Discord Alert
+          </Button>
+        }
+      >
+        <div className="flex items-center gap-2">
+          <BellRing className="h-4 w-4 text-zinc-400" aria-hidden="true" />
+          <CardTitle>Profile & Discord Notification Routing</CardTitle>
         </div>
+        <CardDescription>
+          Save your display name, Discord mention target, and HTTPS Discord webhook URL.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSave} className="space-y-4">
+          <Input
+            label="Display Name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Alex Rivera"
+          />
+          <Input
+            label="Discord User ID (for @mentions)"
+            value={discordUserId}
+            onChange={(e) => setDiscordUserId(e.target.value)}
+            placeholder="123456789012345678"
+            mono
+            hint="Numeric Discord user snowflake ID used to mention you in shared alert channels."
+          />
+          <Input
+            label="Default Discord Webhook URL"
+            value={discordWebhookUrl}
+            onChange={(e) => setDiscordWebhookUrl(e.target.value)}
+            placeholder="https://discord.com/api/webhooks/..."
+            mono
+            hint="Validated server-side against discord.com / discordapp.com HTTPS webhook URLs."
+          />
 
-        <form onSubmit={handleSave} className="mt-4 space-y-4">
-          <div>
-            <label htmlFor="settings-email" className="block font-mono text-[11px] uppercase tracking-wider text-fg-muted">
-              Email
-            </label>
-            <input
-              id="settings-email"
-              type="email"
-              value={user?.email || ''}
-              disabled
-              className="mt-1.5 w-full rounded-sm border border-line bg-canvas px-3 py-2 font-mono text-xs text-fg-muted"
-            />
-          </div>
+          {formError && <ErrorBanner title="Save failed" message={formError} />}
 
-          <div>
-            <label htmlFor="settings-name" className="block font-mono text-[11px] uppercase tracking-wider text-fg-muted">
-              Display Name
-            </label>
-            <input
-              id="settings-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Your name"
-              className="mt-1.5 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="settings-webhook" className="block font-mono text-[11px] uppercase tracking-wider text-fg-muted">
-              Discord Webhook URL
-            </label>
-            <input
-              id="settings-webhook"
-              type="url"
-              value={discordWebhookUrl}
-              onChange={(e) => setDiscordWebhookUrl(e.target.value)}
-              placeholder="https://discord.com/api/webhooks/..."
-              className="mt-1.5 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-            <p className="mt-1 text-[11px] text-fg-muted">
-              In Discord: private channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy URL.
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="settings-discord-id" className="block font-mono text-[11px] uppercase tracking-wider text-fg-muted">
-              Discord User ID (Optional Mention)
-            </label>
-            <input
-              id="settings-discord-id"
-              type="text"
-              inputMode="numeric"
-              value={discordUserId}
-              onChange={(e) => setDiscordUserId(e.target.value)}
-              placeholder="e.g. 123456789012345678"
-              className="mt-1.5 w-full rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
-            />
-            <p className="mt-1 text-[11px] text-fg-muted">
-              Enable Discord Developer Mode → right-click your profile → Copy User ID. Leave blank for channel-only messages.
-            </p>
-          </div>
-
-          {saveError ? <ErrorBanner error={saveError} /> : null}
-          {testError ? <ErrorBanner error={testError} /> : null}
-
-          {statusMessage ? (
-            <div role="status" className="rounded-sm border border-zinc-700 bg-surface-inset px-3 py-2 font-mono text-xs text-emerald-400">
-              {statusMessage}
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="rounded-sm bg-zinc-100 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white disabled:opacity-40 cursor-pointer"
-            >
-              {isSaving ? 'Saving…' : 'Save Settings'}
-            </button>
-            <button
-              type="button"
-              disabled={isTesting || !user?.discord_webhook_url}
-              onClick={handleTest}
-              className="rounded-sm border border-line-strong bg-surface-elevated px-4 py-2 font-mono text-xs font-medium text-fg transition-colors hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-            >
-              {isTesting ? 'Sending…' : 'Send Test Alert'}
-            </button>
+          <div className="flex justify-end">
+            <Button type="submit" variant="primary" size="sm" isLoading={isSaving}>
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              Save Changes
+            </Button>
           </div>
         </form>
-      </section>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function SettingsPage() {
+  const cachedUser = useSelector((state) => state.console.user);
+  const meQ = useGetMeQuery();
+  const profile = meQ.data?.user || cachedUser;
+  const formKey = `${profile?.id || 'anon'}:${profile?.name || ''}:${profile?.discord_user_id || ''}:${profile?.discord_webhook_url || ''}`;
+
+  return (
+    <div className="max-w-3xl space-y-5">
+      {meQ.isError && (
+        <ErrorBanner
+          title="Could not sync account settings"
+          message={formatApiError(meQ.error)}
+          onRetry={meQ.refetch}
+        />
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Operator Profile</CardTitle>
+          <CardDescription>Account identity and session permissions</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {meQ.isLoading && !profile ? (
+            <div className="space-y-3">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-4 w-64" />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <span className="block text-[11px] text-zinc-500">Email</span>
+                <span className="font-mono text-zinc-200">{profile?.email || '—'}</span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-zinc-500">Role</span>
+                <div className="mt-1">
+                  <StatusBadge value={profile?.role || 'user'} />
+                </div>
+              </div>
+              <div>
+                <span className="block text-[11px] text-zinc-500">Created</span>
+                <span className="font-mono text-zinc-300">
+                  {formatTime(profile?.created_at)}
+                </span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <ProfileNotificationForm key={formKey} profile={profile} />
     </div>
-  )
+  );
 }

@@ -1,87 +1,112 @@
-import { createSlice } from '@reduxjs/toolkit'
+import { createSlice } from '@reduxjs/toolkit';
+
+const TOKEN_KEY = 'incidentix_token';
+const USER_KEY = 'incidentix_user';
+
+function readStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 const initialState = {
-  activeTab: 'overview',
-  selectedServerId: 'all',
-  pollIntervalMs: 15000,
-  logSeverityFilter: 'ALL',
-  logServiceFilter: 'ALL',
-  logSearchQuery: '',
-  incidentSeverityFilter: 'ALL',
-  incidentStatusFilter: 'ALL',
-  incidentTypeFilter: 'ALL',
-  incidentSearchQuery: '',
-  metricsWindowSize: 40,
-  queryLimit: 200,
-}
+  token: readStoredToken(),
+  user: readStoredUser(),
+  sessionExpiredReason: '',
+  sidebarCollapsed: false,
+  selectedServerId: '',
+  lastRefreshedAt: null,
+};
 
 const consoleSlice = createSlice({
   name: 'console',
   initialState,
   reducers: {
-    setActiveTab: (state, action) => {
-      state.activeTab = action.payload
+    setCredentials: (state, action) => {
+      const { token, user } = action.payload || {};
+      state.token = token || '';
+      state.user = user || null;
+      state.sessionExpiredReason = '';
+      try {
+        if (state.token) localStorage.setItem(TOKEN_KEY, state.token);
+        if (state.user) localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+      } catch {
+        // Ignore storage write errors in restricted contexts
+      }
+    },
+    updateUser: (state, action) => {
+      state.user = action.payload || null;
+      try {
+        if (state.user) {
+          localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+        } else {
+          localStorage.removeItem(USER_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    clearSession: (state) => {
+      state.token = '';
+      state.user = null;
+      state.sessionExpiredReason = '';
+      state.selectedServerId = '';
+      try {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    expireSession: (state, action) => {
+      if (!state.token) return;
+      state.token = '';
+      state.user = null;
+      state.selectedServerId = '';
+      state.sessionExpiredReason =
+        action.payload || 'Your session expired or was revoked. Please sign in again.';
+      try {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    clearSessionExpiredReason: (state) => {
+      state.sessionExpiredReason = '';
     },
     setSelectedServerId: (state, action) => {
-      state.selectedServerId = action.payload
+      state.selectedServerId = action.payload || '';
     },
-    setPollIntervalMs: (state, action) => {
-      state.pollIntervalMs = action.payload
+    toggleSidebar: (state) => {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
     },
-    setLogSeverityFilter: (state, action) => {
-      state.logSeverityFilter = action.payload
-    },
-    setLogServiceFilter: (state, action) => {
-      state.logServiceFilter = action.payload
-    },
-    setLogSearchQuery: (state, action) => {
-      state.logSearchQuery = action.payload
-    },
-    setIncidentSeverityFilter: (state, action) => {
-      state.incidentSeverityFilter = action.payload
-    },
-    setIncidentStatusFilter: (state, action) => {
-      state.incidentStatusFilter = action.payload
-    },
-    setIncidentTypeFilter: (state, action) => {
-      state.incidentTypeFilter = action.payload
-    },
-    setIncidentSearchQuery: (state, action) => {
-      state.incidentSearchQuery = action.payload
-    },
-    setMetricsWindowSize: (state, action) => {
-      state.metricsWindowSize = action.payload
-    },
-    setQueryLimit: (state, action) => {
-      state.queryLimit = action.payload
-    },
-    resetFilters: (state) => {
-      state.selectedServerId = 'all'
-      state.logSeverityFilter = 'ALL'
-      state.logServiceFilter = 'ALL'
-      state.logSearchQuery = ''
-      state.incidentSeverityFilter = 'ALL'
-      state.incidentStatusFilter = 'ALL'
-      state.incidentTypeFilter = 'ALL'
-      state.incidentSearchQuery = ''
+    markRefreshed: (state) => {
+      state.lastRefreshedAt = new Date().toISOString();
     },
   },
-})
+});
 
 export const {
-  setActiveTab,
+  setCredentials,
+  updateUser,
+  clearSession,
+  expireSession,
+  clearSessionExpiredReason,
   setSelectedServerId,
-  setPollIntervalMs,
-  setLogSeverityFilter,
-  setLogServiceFilter,
-  setLogSearchQuery,
-  setIncidentSeverityFilter,
-  setIncidentStatusFilter,
-  setIncidentTypeFilter,
-  setIncidentSearchQuery,
-  setMetricsWindowSize,
-  setQueryLimit,
-  resetFilters,
-} = consoleSlice.actions
+  toggleSidebar,
+  markRefreshed,
+} = consoleSlice.actions;
 
-export default consoleSlice.reducer
+export default consoleSlice.reducer;

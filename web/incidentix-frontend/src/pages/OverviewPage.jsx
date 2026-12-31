@@ -1,333 +1,440 @@
-import { useMemo } from 'react'
-import { EmptyState } from '../components/common/EmptyState'
-import { MetricBar } from '../components/common/MetricBar'
-import { MetricSparkline } from '../components/common/MetricSparkline'
-import { StatusBadge } from '../components/common/StatusBadge'
 import {
+  Activity,
+  AlertOctagon,
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  Server,
+} from 'lucide-react';
+import { useMemo } from 'react';
+import {
+  useGetIncidentsQuery,
+  useGetLogsQuery,
+  useGetMetricsQuery,
+  useGetServersQuery,
+  useResolveIncidentMutation,
+} from '../store/api/incidentixApi';
+import { pushToast } from '../store/slices/toastSlice';
+import { useDispatch } from 'react-redux';
+import {
+  EMPTY_ARRAY,
+  formatApiError,
+  formatBytes,
   formatPercent,
   formatRelativeTime,
-  formatTimestamp,
-  getServerName,
-} from '../utils/formatters'
+  formatTimeShort,
+} from '../utils/formatters';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  CardGridSkeleton,
+  ChartSkeleton,
+  EmptyState,
+  ErrorBanner,
+  MetricBar,
+  MetricCard,
+  StatusBadge,
+  TableSkeleton,
+  TelemetryChart,
+} from '../components/ui';
 
-function KpiCard({ label, value, detail, tone = 'default' }) {
-  const valueTone =
-    tone === 'alert'
-      ? 'text-red-400'
-      : tone === 'ok'
-        ? 'text-emerald-400'
-        : 'text-fg'
+export function OverviewPage({ onNavigate }) {
+  const dispatch = useDispatch();
 
-  return (
-    <div className="rounded-sm border border-line bg-surface p-4">
-      <div className="text-[11px] font-medium text-fg-secondary">
-        {label}
-      </div>
-      <div className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${valueTone}`}>
-        {value}
-      </div>
-      <div className="mt-1 font-mono text-[11px] text-fg-muted">
-        {detail}
-      </div>
-    </div>
-  )
-}
+  const serversQ = useGetServersQuery(undefined, { pollingInterval: 10000 });
+  const incidentsQ = useGetIncidentsQuery({ limit: 100 }, { pollingInterval: 15000 });
+  const metricsQ = useGetMetricsQuery({ limit: 200 }, { pollingInterval: 10000 });
+  const logsQ = useGetLogsQuery({ limit: 25 }, { pollingInterval: 15000 });
+  const [resolveIncident, { isLoading: isResolving }] = useResolveIncidentMutation();
 
-export function OverviewPage({
-  servers,
-  metrics,
-  logs,
-  incidents,
-  selectedServerId,
-  onNavigate,
-  onSelectServer,
-}) {
-  const latestByServer = useMemo(() => {
-    const map = new Map()
-    for (const sample of metrics) {
-      if (!map.has(sample.serverId)) {
-        map.set(sample.serverId, sample)
+  const servers = serversQ.data ?? EMPTY_ARRAY;
+  const incidents = incidentsQ.data ?? EMPTY_ARRAY;
+  const metrics = metricsQ.data ?? EMPTY_ARRAY;
+  const logs = logsQ.data ?? EMPTY_ARRAY;
+
+  const serverLookup = useMemo(() => {
+    const map = {};
+    for (const s of servers) map[s.id] = s.name;
+    return map;
+  }, [servers]);
+
+  const latestMetricByServer = useMemo(() => {
+    const map = {};
+    for (const m of metrics) {
+      if (!map[m.server_id]) {
+        map[m.server_id] = m;
       }
     }
-    return map
-  }, [metrics])
+    return map;
+  }, [metrics]);
 
-  const visibleServers = useMemo(() => {
-    if (selectedServerId === 'all') return servers
-    return servers.filter((s) => s.id === selectedServerId)
-  }, [servers, selectedServerId])
+  const onlineCount = servers.filter((s) => s.online).length;
+  const offlineCount = servers.length - onlineCount;
+  const activeIncidents = incidents.filter((i) => i.status !== 'solved');
+  const resolvedIncidents = incidents.filter((i) => i.status === 'solved');
+  const errorLogsCount = logs.filter((l) => {
+    const sev = String(l.severity || '').toLowerCase();
+    return ['error', 'err', 'crit', 'critical', 'emerg', 'alert'].includes(sev);
+  }).length;
 
-  const onlineCount = visibleServers.filter((s) => s.online).length
+  // Pick metrics for the first online server (or first server with samples) for the overview chart
+  const featuredServer = useMemo(() => {
+    return (
+      servers.find((s) => s.online && metrics.some((m) => m.server_id === s.id)) ||
+      servers.find((s) => metrics.some((m) => m.server_id === s.id)) ||
+      servers[0] ||
+      null
+    );
+  }, [servers, metrics]);
 
-  const fleetAverages = useMemo(() => {
-    const activeSamples = visibleServers
-      .map((s) => latestByServer.get(s.id))
-      .filter(Boolean)
+  const featuredMetrics = useMemo(() => {
+    if (!featuredServer) return metrics;
+    return metrics.filter((m) => m.server_id === featuredServer.id);
+  }, [metrics, featuredServer]);
 
-    if (activeSamples.length === 0) {
-      return { cpu: null, ram: null, space: null }
+  const handleResolve = async (incidentId) => {
+    try {
+      await resolveIncident(incidentId).unwrap();
+      dispatch(pushToast({ type: 'success', title: 'Incident marked as resolved' }));
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Failed to resolve incident',
+          description: formatApiError(err),
+        })
+      );
     }
+  };
 
-    const sum = activeSamples.reduce(
-      (acc, s) => ({
-        cpu: acc.cpu + s.cpu,
-        ram: acc.ram + s.ram,
-        space: acc.space + s.space,
-      }),
-      { cpu: 0, ram: 0, space: 0 },
-    )
-
-    return {
-      cpu: sum.cpu / activeSamples.length,
-      ram: sum.ram / activeSamples.length,
-      space: sum.space / activeSamples.length,
-    }
-  }, [visibleServers, latestByServer])
-
-  const recentIncidents = incidents.slice(0, 6)
-  const recentLogs = logs.slice(0, 8)
-  const openIncidentCount = incidents.filter((i) => i.status !== 'solved').length
-  const errorLogCount = logs.filter((l) =>
-    ['ERROR', 'ERR', 'CRITICAL', 'CRIT', 'FATAL'].includes(l.severity),
-  ).length
+  const anyInitialLoading =
+    serversQ.isLoading && incidentsQ.isLoading && metricsQ.isLoading;
 
   return (
-    <div className="space-y-6">
-      <section aria-label="Fleet summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          label="Hosts Online"
-          value={`${onlineCount} / ${visibleServers.length}`}
-          detail={
-            selectedServerId === 'all'
-              ? `${latestByServer.size} reporting metrics`
-              : 'Filtered to single host'
-          }
-          tone={visibleServers.length > 0 && onlineCount === visibleServers.length ? 'ok' : 'default'}
-        />
-        <KpiCard
-          label="Mean CPU Load"
-          value={fleetAverages.cpu !== null ? formatPercent(fleetAverages.cpu) : '—'}
-          detail={`${metrics.length} samples loaded`}
-        />
-        <KpiCard
-          label="Mean Memory"
-          value={fleetAverages.ram !== null ? formatPercent(fleetAverages.ram) : '—'}
-          detail={
-            fleetAverages.space !== null
-              ? `Disk avg ${formatPercent(fleetAverages.space)}`
-              : 'No disk samples yet'
-          }
-        />
-        <KpiCard
-          label="Open Incidents"
-          value={openIncidentCount}
-          detail={`${incidents.length} total · ${errorLogCount} error logs`}
-          tone={openIncidentCount > 0 ? 'alert' : 'ok'}
-        />
-      </section>
+    <div className="space-y-5">
+      {/* KPI Cards */}
+      {anyInitialLoading ? (
+        <CardGridSkeleton count={4} />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard
+            label="Registered Servers"
+            value={serversQ.isError ? '—' : servers.length}
+            subvalue={
+              serversQ.isError
+                ? 'Unavailable'
+                : `${onlineCount} online · ${offlineCount} offline`
+            }
+            icon={Server}
+          />
+          <MetricCard
+            label="Active Incidents"
+            value={incidentsQ.isError ? '—' : activeIncidents.length}
+            subvalue={
+              incidentsQ.isError
+                ? 'Unavailable'
+                : activeIncidents.length === 0
+                  ? 'All systems within thresholds'
+                  : 'Open, investigating, or reported'
+            }
+            statusTone={activeIncidents.length > 0 ? 'critical' : 'neutral'}
+            icon={AlertOctagon}
+          />
+          <MetricCard
+            label="Resolved Incidents"
+            value={incidentsQ.isError ? '—' : resolvedIncidents.length}
+            subvalue="From latest 100 queried records"
+            icon={CheckCircle2}
+          />
+          <MetricCard
+            label="Recent Log Stream"
+            value={logsQ.isError ? '—' : logs.length}
+            subvalue={
+              logsQ.isError
+                ? 'Unavailable'
+                : `${errorLogsCount} error/critical entries in batch`
+            }
+            icon={FileText}
+          />
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <MetricSparkline
-          title="CPU Utilization"
-          samples={metrics.slice(0, 40)}
-          valueKey="cpu"
-          threshold={85}
-        />
-        <MetricSparkline
-          title="Memory Utilization"
-          samples={metrics.slice(0, 40)}
-          valueKey="ram"
-          threshold={90}
-        />
-      </div>
-
-      <section aria-labelledby="host-matrix-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="host-matrix-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-            Host Matrix
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate('servers')}
-            className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-          >
-            Manage Servers →
-          </button>
+      {/* Telemetry & Active Incidents Row */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="xl:col-span-7">
+          {metricsQ.isLoading ? (
+            <ChartSkeleton heightClass="h-52" />
+          ) : metricsQ.isError ? (
+            <ErrorBanner
+              title="Telemetry overview unavailable"
+              message={formatApiError(metricsQ.error)}
+              onRetry={metricsQ.refetch}
+            />
+          ) : (
+            <TelemetryChart
+              title={
+                featuredServer
+                  ? `CPU Telemetry — ${featuredServer.name}`
+                  : 'Fleet CPU Telemetry'
+              }
+              subtitle="Latest samples"
+              samples={featuredMetrics}
+              valueKey="cpu"
+              threshold={featuredServer?.cpu_max}
+              serverLookup={serverLookup}
+              heightClass="h-52"
+              emptyText="No CPU heartbeats recorded yet. Register and start an agent to begin streaming."
+            />
+          )}
         </div>
 
-        {visibleServers.length === 0 ? (
-          <EmptyState
-            title="No servers registered"
-            description="Register a Linux host to issue a bearer token and begin ingesting CPU, memory, disk, and journal telemetry."
-            action={
-              <button
-                type="button"
-                onClick={() => onNavigate('servers')}
-                className="rounded-sm bg-zinc-100 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white cursor-pointer"
-              >
-                Register First Server
-              </button>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {visibleServers.map((srv) => {
-              const latest = latestByServer.get(srv.id)
-              const srvOpenIncidents = incidents.filter(
-                (i) => i.serverId === srv.id && i.status !== 'solved',
-              ).length
-              const srvLogs = logs.filter((l) => l.serverId === srv.id).length
-              const lastSeen = srv.lastSeenAt || latest?.ts
-
-              return (
-                <div
-                  key={srv.id}
-                  className="flex flex-col justify-between rounded-sm border border-line bg-surface p-4 transition-colors hover:border-line-strong"
+        <div className="xl:col-span-5">
+          <Card className="h-full">
+            <CardHeader
+              action={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onNavigate('/incidents')}
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
-                      <div className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectServer(srv.id)
-                            onNavigate('metrics')
-                          }}
-                          className="truncate text-left text-sm font-semibold text-fg hover:underline cursor-pointer"
-                        >
-                          {srv.name}
-                        </button>
-                        <div className="mt-0.5 font-mono text-[11px] text-fg-muted">
-                          {srv.id}
+                  View all
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              }
+            >
+              <CardTitle>Active Incidents</CardTitle>
+              <CardDescription>
+                Unresolved host threshold or HTTP burst events
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {incidentsQ.isLoading ? (
+                <div className="p-4">
+                  <TableSkeleton rows={4} cols={3} />
+                </div>
+              ) : incidentsQ.isError ? (
+                <div className="p-4">
+                  <ErrorBanner
+                    title="Could not load incidents"
+                    message={formatApiError(incidentsQ.error)}
+                    onRetry={incidentsQ.refetch}
+                  />
+                </div>
+              ) : activeIncidents.length === 0 ? (
+                <div className="p-4">
+                  <EmptyState
+                    icon={CheckCircle2}
+                    title="No active incidents"
+                    description="No open, investigating, or reported incidents detected across your servers."
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-zinc-800/70">
+                  {activeIncidents.slice(0, 5).map((inc) => (
+                    <li
+                      key={inc.id}
+                      className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-zinc-900/40"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/incidents/${inc.id}`)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge value={inc.severity} />
+                          <StatusBadge value={inc.status} />
+                          <span className="truncate font-mono text-xs font-medium text-zinc-200">
+                            {inc.type}
+                          </span>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        <StatusBadge value={srv.online ? 'ONLINE' : 'OFFLINE'} />
-                        <span className="font-mono text-[10px] text-fg-muted">
-                          {lastSeen ? formatRelativeTime(lastSeen) : 'no data'}
+                        <p className="mt-1 truncate text-[11px] text-zinc-500">
+                          {serverLookup[inc.server_id] || inc.server_id} · Detected{' '}
+                          {formatRelativeTime(inc.detected_at || inc.timestamp)}
+                        </p>
+                      </button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        disabled={isResolving}
+                        onClick={() => handleResolve(inc.id)}
+                      >
+                        Resolve
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Host Fleet & Recent Logs */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="xl:col-span-7">
+          <Card>
+            <CardHeader
+              action={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onNavigate('/servers')}
+                >
+                  Manage fleet
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              }
+            >
+              <CardTitle>Monitored Hosts</CardTitle>
+              <CardDescription>
+                Live heartbeat state and latest reported CPU, memory, and disk utilization
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {serversQ.isLoading ? (
+                <TableSkeleton rows={4} cols={4} />
+              ) : serversQ.isError ? (
+                <ErrorBanner
+                  title="Failed to load server inventory"
+                  message={formatApiError(serversQ.error)}
+                  onRetry={serversQ.refetch}
+                />
+              ) : servers.length === 0 ? (
+                <EmptyState
+                  icon={Server}
+                  title="No servers registered"
+                  description="Register a Linux host to generate an agent token and start collecting telemetry."
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onNavigate('/servers')}
+                    >
+                      Register First Server
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {servers.slice(0, 6).map((srv) => {
+                    const latest = latestMetricByServer[srv.id];
+                    return (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        onClick={() => onNavigate(`/servers/${srv.id}`)}
+                        className="rounded-md border border-zinc-800/80 bg-[#09090b] p-3 text-left transition-colors hover:border-zinc-700 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-zinc-100">
+                            {srv.name}
+                          </span>
+                          <StatusBadge value={srv.online ? 'online' : 'offline'} />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500 tabular-nums">
+                          <span>Preset: {srv.preset || 'standard'}</span>
+                          <span>Heartbeat {formatRelativeTime(srv.last_seen_at)}</span>
+                        </div>
+                        <div className="mt-3 space-y-2">
+                          <MetricBar
+                            label="CPU"
+                            value={latest?.cpu ?? 0}
+                            threshold={srv.cpu_max}
+                          />
+                          <MetricBar
+                            label={`RAM (${formatBytes(srv.total_ram)})`}
+                            value={latest?.ram ?? 0}
+                            threshold={srv.memory_max}
+                          />
+                          <MetricBar
+                            label={`Disk (${formatBytes(srv.total_space)})`}
+                            value={latest?.space ?? 0}
+                            threshold={srv.disk_max}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="xl:col-span-5">
+          <Card className="h-full">
+            <CardHeader
+              action={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onNavigate('/logs')}
+                >
+                  Open explorer
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              }
+            >
+              <CardTitle>Recent Activity & Logs</CardTitle>
+              <CardDescription>Latest journald and HTTP events</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {logsQ.isLoading ? (
+                <div className="p-4">
+                  <TableSkeleton rows={5} cols={3} />
+                </div>
+              ) : logsQ.isError ? (
+                <div className="p-4">
+                  <ErrorBanner
+                    title="Could not load recent logs"
+                    message={formatApiError(logsQ.error)}
+                    onRetry={logsQ.refetch}
+                  />
+                </div>
+              ) : logs.length === 0 ? (
+                <div className="p-4">
+                  <EmptyState
+                    icon={Activity}
+                    title="No recent logs"
+                    description="Waiting for journald or HTTP access logs from connected agents."
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-zinc-800/70">
+                  {logs.slice(0, 7).map((entry) => (
+                    <li key={entry.id} className="px-4 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <StatusBadge value={entry.severity || 'info'} />
+                          <span className="truncate font-mono text-zinc-300">
+                            {entry.service || entry.source || 'system'}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-zinc-500 tabular-nums">
+                          {formatTimeShort(entry.timestamp)}
                         </span>
                       </div>
-                    </div>
-
-                    <div className="mt-3.5 space-y-3">
-                      <MetricBar label="CPU" value={latest ? latest.cpu : 0} />
-                      <MetricBar label="RAM" value={latest ? latest.ram : 0} />
-                      <MetricBar label="Disk" value={latest ? latest.space : 0} />
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-line pt-3 font-mono text-[11px] text-fg-muted">
-                    <span>{srvLogs} logs</span>
-                    <span className={srvOpenIncidents > 0 ? 'text-red-400' : ''}>
-                      {srvOpenIncidents} open incident{srvOpenIncidents === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <section aria-labelledby="recent-incidents-heading" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-incidents-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-              Recent Incidents
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('incidents')}
-              className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-            >
-              View All →
-            </button>
-          </div>
-
-          {recentIncidents.length === 0 ? (
-            <EmptyState
-              title="No incidents detected"
-              description="Metric and log detector rules have not emitted any incidents yet."
-            />
-          ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-sm border border-line bg-surface">
-              {recentIncidents.map((inc) => (
-                <div
-                  key={inc.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-surface-elevated/60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge value={inc.status} />
-                      <StatusBadge value={inc.severity} />
-                      <span className="truncate font-mono font-medium text-fg">
-                        {inc.type}
-                      </span>
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-fg-muted">
-                      {getServerName(servers, inc.serverId)} ·{' '}
-                      {formatTimestamp(inc.detectedAt || inc.timestamp)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('incidents')}
-                    className="shrink-0 rounded border border-line bg-surface-inset px-2.5 py-1 font-mono text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
-                  >
-                    Inspect
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section aria-labelledby="recent-logs-heading" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-logs-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-              Latest Journal Stream
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('logs')}
-              className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-            >
-              View Stream →
-            </button>
-          </div>
-
-          {recentLogs.length === 0 ? (
-            <EmptyState
-              title="No journal logs ingested"
-              description="Normalized journal entries posted to /v1/agents/logs will appear here."
-            />
-          ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-sm border border-line bg-surface">
-              {recentLogs.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="px-4 py-2.5 text-xs transition-colors hover:bg-surface-elevated/60"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <StatusBadge value={entry.severity} />
-                      <span className="font-mono text-[11px] text-fg-secondary">
-                        {entry.service || entry.source || 'system'}
-                      </span>
-                    </div>
-                    <span className="font-mono text-[10px] text-fg-muted">
-                      {formatRelativeTime(entry.timestamp)}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 truncate font-mono text-[11px] text-fg">
-                    {entry.message}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                      <p className="mt-1 truncate font-mono text-[11px] text-zinc-400">
+                        {entry.message || '—'}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-zinc-600">
+                        {serverLookup[entry.server_id] || entry.server_id} ·{' '}
+                        {entry.data?.cpu !== undefined
+                          ? `CPU ${formatPercent(entry.data.cpu)}`
+                          : entry.source || 'journald'}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </div>
-  )
+  );
 }
