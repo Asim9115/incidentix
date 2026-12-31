@@ -590,13 +590,18 @@ export function ServersPage({ onNavigate }) {
                 )}
               </Button>
             </div>
-            <div className="rounded-md border border-zinc-800 bg-[#09090b] p-3 text-[11px] text-zinc-400">
-              <p className="mb-1.5 font-medium text-zinc-300">Agent configuration snippet:</p>
-              <pre className="overflow-x-auto font-mono text-[11px] text-zinc-400">
-{`export INCIDENTIX_SERVER_URL="https://your-backend-host"
-export INCIDENTIX_AGENT_TOKEN="${issuedTokenInfo.token}"
-incidentix-agent`}
+            <div className="space-y-2 rounded-md border border-zinc-800 bg-[#09090b] p-3 text-[11px] text-zinc-400">
+              <p className="font-medium text-zinc-200">Install the agent on the Linux server</p>
+              <ol className="list-inside list-decimal space-y-1.5">
+                <li>Open the <a href="https://github.com/asim9115/incidentix/releases" target="_blank" rel="noreferrer" className="text-blue-300 underline decoration-blue-300/40 underline-offset-2 hover:text-blue-200">Incidentix GitHub Releases page</a> and copy a published version tag.</li>
+                <li>Run these commands on the monitored host. Replace <code className="font-mono text-zinc-300">vX.Y.Z</code> with that tag:</li>
+              </ol>
+              <pre className="overflow-x-auto rounded border border-zinc-800 bg-[#070708] p-2.5 font-mono text-[11px] text-zinc-300">
+{`curl -fLO https://github.com/asim9115/incidentix/releases/download/vX.Y.Z/install-agent.sh
+sudo bash install-agent.sh --version vX.Y.Z`}
               </pre>
+              <p>The installer downloads the matching Linux binary, verifies its checksum, and prompts for your API URL and agent token. It does not need Git or Go on the monitored host.</p>
+              <p>After setup, check <code className="font-mono text-zinc-300">sudo systemctl status incidentix-agent</code>. Keep this token private; it is shown only once.</p>
             </div>
           </div>
         )}

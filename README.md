@@ -128,25 +128,37 @@ AUTH_TOKEN="idx-..." SERVER_URL="http://127.0.0.1:8080" LOG_UNIT="your-app.servi
 
 #### Install a release
 
-Create a server in the Incidentix dashboard and copy its agent token. On the monitored Linux VM, download the installer from the release you want and run it with that same version:
+1. In the dashboard, open **Servers**, choose **Register Server**, and copy the agent token. The token is displayed once; keep it private.
+2. Open the [GitHub Releases page](https://github.com/asim9115/incidentix/releases) and choose a published version. Use the same version in both commands below. The example uses `v0.1.0`:
 
 ```bash
 curl -fL https://github.com/asim9115/incidentix/releases/download/v0.1.0/install-agent.sh -o install-agent.sh
 sudo bash install-agent.sh --version v0.1.0
 ```
 
-The installer downloads the matching `amd64` or `arm64` agent and systemd unit, verifies their SHA-256 checksums, then asks for the hosted API URL, token, and optional log unit. It creates a restricted `incidentix` system user, saves configuration in `/etc/incidentix/agent.env`, and enables the service. The monitored VM does not need the repo or Go installed. To update the token or API URL later, edit the config and restart the service:
+Run these commands on the monitored Linux VM. The installer detects `amd64` or `arm64`, downloads the matching agent and systemd unit, and verifies their SHA-256 checksums. It then prompts for the hosted API URL, copied token, and optional systemd log unit. The host needs `curl` and `sha256sum`; it does not need a repo checkout or Go. Setup creates a restricted `incidentix` system user, stores configuration in `/etc/incidentix/agent.env`, and enables the service.
+
+#### Verify and manage the installation
+
+Check that systemd started the agent and follow its logs:
+
+```bash
+sudo systemctl status incidentix-agent
+sudo journalctl -u incidentix-agent -f
+```
+
+The server should appear online in the dashboard after its first heartbeat. If it stays offline, check that the API URL is reachable from the VM and that the token belongs to the server you registered. For a `401` or `403`, update the token in the config and restart the service:
 
 ```bash
 sudoedit /etc/incidentix/agent.env
 sudo systemctl restart incidentix-agent
 ```
 
-Check service status and follow its logs:
+To install a newer release, rerun `install-agent.sh` with the new version tag. Existing config is preserved unless you explicitly choose to replace it. Useful service commands:
 
 ```bash
-sudo systemctl status incidentix-agent
-sudo journalctl -u incidentix-agent -f
+sudo systemctl restart incidentix-agent
+sudo systemctl stop incidentix-agent
 ```
 
 For development from a repository checkout, `make agent-install` still builds the local binary and invokes the same guided setup.
