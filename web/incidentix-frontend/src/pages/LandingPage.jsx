@@ -1,92 +1,88 @@
 import {
   Activity,
-  AlertOctagon,
+  ArrowDownRight,
   ArrowRight,
   BellRing,
-  CheckCircle2,
+  Check,
   Cpu,
   FileText,
   Lock,
   Server,
+  ShieldAlert,
   Terminal,
 } from 'lucide-react';
 import { useGetAuthOptionsQuery, useGetHealthQuery } from '../store/api/incidentixApi';
-import { BrandLogo, Button, StatusBadge } from '../components/ui';
+import { BrandLogo, Button } from '../components/ui';
 
-const FEATURES = [
+const CAPABILITIES = [
   {
-    icon: Server,
-    title: 'Linux Server Monitoring',
-    description:
-      'Track registered Linux hosts with live heartbeat liveness checks, online/offline status transitions, and RAM/disk capacity metadata.',
-  },
-  {
-    icon: Cpu,
-    title: 'CPU, Memory & Disk Telemetry',
-    description:
-      'Collect periodic utilization heartbeats with configurable scrape intervals, time-range historical queries, and threshold lines.',
+    icon: Activity,
+    title: 'Host metrics',
+    description: 'CPU, memory and disk samples with history and configurable thresholds.',
   },
   {
     icon: FileText,
-    title: 'System Log Collection',
-    description:
-      'Stream journald unit logs and HTTP access logs with cursor-based pagination, service/severity filters, search, and structured JSON payloads.',
+    title: 'System logs',
+    description: 'Search and filter collected journald and HTTP logs by host and severity.',
   },
   {
-    icon: AlertOctagon,
-    title: 'Automatic Incident Detection',
-    description:
-      'Detect sustained CPU, memory, and disk pressure or 4xx/5xx request bursts via fingerprinted incidents without alert storms.',
-  },
-  {
-    icon: Terminal,
-    title: 'Incident Investigation Context',
-    description:
-      'Each incident records a diagnostic snapshot combining host telemetry at detection time, surrounding logs, and top running processes.',
+    icon: ShieldAlert,
+    title: 'Incident context',
+    description: 'Review the metric snapshot, nearby logs and process details captured at detection.',
   },
   {
     icon: BellRing,
-    title: 'Discord Alert Notifications',
-    description:
-      'Deliver routed alerts to user or per-server Discord webhooks with optional @mentions and one-click connectivity tests.',
+    title: 'Alert routing',
+    description: 'Send incident notifications through your configured Discord webhook.',
   },
 ];
 
-const WORKFLOW_STEPS = [
-  {
-    step: '01',
-    title: 'Register Host & Select Threshold Preset',
-    detail:
-      'Create a server profile in Incidentix with a standard, strict, relaxed, or custom threshold preset and receive a one-time ixa- bearer token.',
-  },
-  {
-    step: '02',
-    title: 'Pull-Synced Linux Agent Config',
-    detail:
-      'The Go agent authenticates against POST/GET /v1/agents/config and dynamically syncs scrape intervals and alert thresholds on startup or version bump.',
-  },
-  {
-    step: '03',
-    title: 'Stream Telemetry & Logs Over TLS',
-    detail:
-      'Heartbeats, systemd journald entries, and auto-detected incident snapshots flow directly to Postgres-backed ingestion endpoints.',
-  },
-  {
-    step: '04',
-    title: 'Investigate & Resolve',
-    detail:
-      'Inspect correlated metrics, surrounding logs, and active processes in the console, receive Discord webhook notifications, and mark incidents resolved.',
-  },
+const FLOW = [
+  { number: '01', title: 'Register a host', text: 'Create a server record and configure its thresholds.' },
+  { number: '02', title: 'Run the agent', text: 'Install the Linux agent with its server token.' },
+  { number: '03', title: 'Investigate signals', text: 'Use the console to inspect telemetry, logs and incidents.' },
 ];
 
-const PREVIEW_BARS = [
-  { time: '14:10', cpu: 34, ram: 61 },
-  { time: '14:12', cpu: 38, ram: 62 },
-  { time: '14:14', cpu: 52, ram: 64 },
-  { time: '14:16', cpu: 89, ram: 78, breach: true },
-  { time: '14:18', cpu: 93, ram: 81, breach: true },
-  { time: '14:20', cpu: 47, ram: 67 },
-];
+function ArchitecturePreview() {
+  return (
+    <div className="relative overflow-hidden border border-zinc-800 bg-[#0d0f0e]">
+      <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+        <div className="flex items-center gap-2 text-xs text-zinc-300">
+          <span className="h-1.5 w-1.5 rounded-full bg-zinc-500" aria-hidden="true" />
+          Signal path
+        </div>
+        <span className="font-mono text-[10px] uppercase tracking-[.12em] text-zinc-600">System overview</span>
+      </div>
+      <div className="grid gap-px bg-zinc-800 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
+        <div className="min-h-40 bg-[#0d0f0e] p-5">
+          <Server className="mb-8 h-4 w-4 text-zinc-500" strokeWidth={1.6} aria-hidden="true" />
+          <p className="text-sm font-medium text-zinc-200">Linux host</p>
+          <p className="mt-1 text-xs leading-5 text-zinc-500">Agent collects host metrics and system logs.</p>
+        </div>
+        <div className="hidden items-center bg-[#0d0f0e] px-2 text-zinc-600 sm:flex" aria-hidden="true">
+          <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
+        </div>
+        <div className="min-h-40 bg-[#0d0f0e] p-5">
+          <Terminal className="mb-8 h-4 w-4 text-zinc-500" strokeWidth={1.6} aria-hidden="true" />
+          <p className="text-sm font-medium text-zinc-200">Incidentix API</p>
+          <p className="mt-1 text-xs leading-5 text-zinc-500">Receives telemetry and evaluates incident rules.</p>
+        </div>
+        <div className="hidden items-center bg-[#0d0f0e] px-2 text-zinc-600 sm:flex" aria-hidden="true">
+          <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
+        </div>
+        <div className="min-h-40 bg-[#0d0f0e] p-5">
+          <Cpu className="mb-8 h-4 w-4 text-zinc-500" strokeWidth={1.6} aria-hidden="true" />
+          <p className="text-sm font-medium text-zinc-200">Operator console</p>
+          <p className="mt-1 text-xs leading-5 text-zinc-500">Explore the data your hosts have actually sent.</p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 border-t border-zinc-800 px-4 py-3 text-[11px] text-zinc-500">
+        <Lock className="h-3 w-3" aria-hidden="true" />
+        The preview contains no sample telemetry or account data.
+      </div>
+    </div>
+  );
+}
 
 export function LandingPage({ onNavigate, isAuthenticated }) {
   const { data: authOptions, isLoading: loadingAuthOptions } = useGetAuthOptionsQuery();
@@ -95,49 +91,23 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
   const apiReady = Boolean(healthData?.status === 'ok') && !healthError;
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#09090b]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/');
-            }}
-            className="focus:outline-none"
-          >
-            <BrandLogo size={20} subtitle="Infrastructure Telemetry" />
-          </a>
-
-          <nav aria-label="Landing navigation" className="hidden items-center gap-6 text-xs font-medium text-zinc-400 md:flex">
-            <a href="#features" className="hover:text-zinc-100 transition-colors">
-              Features
-            </a>
-            <a href="#architecture" className="hover:text-zinc-100 transition-colors">
-              Architecture
-            </a>
-            <a href="#specs" className="hover:text-zinc-100 transition-colors">
-              Technical Specs
-            </a>
+    <div className="min-h-screen bg-[#090a09] text-zinc-100">
+      <header className="border-b border-zinc-800/80">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
+          <button type="button" onClick={() => onNavigate('/')} className="text-left" aria-label="Incidentix home">
+            <BrandLogo size={21} />
+          </button>
+          <nav aria-label="Main navigation" className="hidden items-center gap-7 text-xs text-zinc-500 md:flex">
+            <a href="#capabilities" className="transition-colors hover:text-zinc-200">Capabilities</a>
+            <a href="#workflow" className="transition-colors hover:text-zinc-200">How it works</a>
           </nav>
-
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-4">
             {isAuthenticated ? (
-              <Button variant="primary" size="sm" onClick={() => onNavigate('/dashboard')}>
-                Open Console
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
+              <Button variant="primary" size="sm" onClick={() => onNavigate('/dashboard')}>Open console <ArrowRight className="h-3.5 w-3.5" /></Button>
             ) : (
               <>
-                <Button variant="ghost" size="sm" onClick={() => onNavigate('/login')}>
-                  Log In
-                </Button>
-                {signupEnabled && (
-                  <Button variant="primary" size="sm" onClick={() => onNavigate('/signup')}>
-                    Get Started
-                  </Button>
-                )}
+                <button type="button" onClick={() => onNavigate('/login')} className="text-xs text-zinc-400 transition-colors hover:text-white">Log in</button>
+                {signupEnabled && <Button variant="primary" size="sm" onClick={() => onNavigate('/signup')}>Create account <ArrowRight className="h-3.5 w-3.5" /></Button>}
               </>
             )}
           </div>
@@ -145,322 +115,104 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
       </header>
 
       <main>
-        {/* Hero */}
         <section className="border-b border-zinc-800/80">
-          <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:py-20">
-            <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
-              <div className="lg:col-span-6 space-y-5">
-                <div className="inline-flex items-center gap-2 rounded border border-zinc-800 bg-[#111113] px-2.5 py-1 text-[11px] font-medium text-zinc-300">
-                  <Activity className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-                  <span>Linux Host Telemetry & Incident Investigation</span>
-                </div>
-
-                <h1 className="text-3xl font-semibold tracking-tight text-zinc-100 sm:text-4xl">
-                  Monitor Linux servers, inspect system logs, and investigate incidents with full context.
+          <div className="mx-auto max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-20 sm:pt-24">
+            <div className="mb-10 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[.16em] text-zinc-500">
+              <span className="h-px w-6 bg-zinc-600" aria-hidden="true" /> Linux observability, with context
+            </div>
+            <div className="grid gap-12 lg:grid-cols-[.9fr_1.1fr] lg:items-end">
+              <div>
+                <h1 className="max-w-xl text-[2.6rem] font-medium leading-[1.08] tracking-[-.045em] text-zinc-100 sm:text-5xl">
+                  Know what happened on your servers.
                 </h1>
-
-                <p className="max-w-xl text-sm leading-relaxed text-zinc-400">
-                  Incidentix pairs a lightweight Go monitoring agent with a centralized Postgres
-                  backend to capture host CPU, memory, disk, and journald logs—automatically
-                  correlating threshold breaches into actionable incident timelines.
+                <p className="mt-6 max-w-lg text-sm leading-7 text-zinc-400">
+                  Incidentix collects Linux host metrics and system logs, then brings the evidence together when an incident needs investigation.
                 </p>
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="mt-8 flex flex-wrap items-center gap-4">
                   {isAuthenticated ? (
-                    <Button variant="primary" size="lg" onClick={() => onNavigate('/dashboard')}>
-                      Go to Dashboard
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </Button>
+                    <Button variant="primary" size="lg" onClick={() => onNavigate('/dashboard')}>Go to console <ArrowRight className="h-4 w-4" /></Button>
+                  ) : signupEnabled ? (
+                    <Button variant="primary" size="lg" onClick={() => onNavigate('/signup')}>Get started <ArrowRight className="h-4 w-4" /></Button>
                   ) : (
-                    <>
-                      {signupEnabled ? (
-                        <Button variant="primary" size="lg" onClick={() => onNavigate('/signup')}>
-                          Get Started
-                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      ) : (
-                        <Button variant="primary" size="lg" onClick={() => onNavigate('/login')}>
-                          Operator Log In
-                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      )}
-                      {signupEnabled && (
-                        <Button variant="secondary" size="lg" onClick={() => onNavigate('/login')}>
-                          Log In
-                        </Button>
-                      )}
-                    </>
+                    <Button variant="primary" size="lg" onClick={() => onNavigate('/login')}>Log in <ArrowRight className="h-4 w-4" /></Button>
                   )}
+                  {!isAuthenticated && signupEnabled && <button type="button" onClick={() => onNavigate('/login')} className="text-sm text-zinc-400 transition-colors hover:text-zinc-100">I already have an account</button>}
                 </div>
-
-                {!loadingAuthOptions && !signupEnabled && !isAuthenticated && (
-                  <p className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      Public sign-ups are currently disabled on this deployment. Sign in with an
-                      admin-provisioned account.
-                    </span>
-                  </p>
-                )}
+                {!loadingAuthOptions && !signupEnabled && !isAuthenticated && <p className="mt-4 text-xs text-zinc-600">Account creation is disabled for this deployment.</p>}
               </div>
+              <ArchitecturePreview />
+            </div>
+          </div>
+        </section>
 
-              {/* Representative Product Console Preview (clearly labeled as preview) */}
-              <div className="lg:col-span-6">
-                <div className="overflow-hidden rounded-lg border border-zinc-800 bg-[#111113]">
-                  <div className="flex items-center justify-between border-b border-zinc-800 bg-[#0d0d0f] px-3.5 py-2.5">
-                    <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-300">
-                      <span className="font-mono text-zinc-400">incidentix://console</span>
+        <section id="capabilities" className="border-b border-zinc-800/80">
+          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+            <div className="grid gap-8 md:grid-cols-[.7fr_1.3fr]">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[.16em] text-zinc-600">What it gives you</p>
+                <h2 className="mt-3 max-w-xs text-2xl font-medium tracking-tight">Signals you can investigate.</h2>
+              </div>
+              <div className="grid sm:grid-cols-2">
+                {CAPABILITIES.map(({ icon: Icon, title, description }, index) => (
+                  <article key={title} className={`border-t border-zinc-800 py-5 sm:px-5 ${index % 2 ? 'sm:border-l' : ''}`}>
+                    <div className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 text-zinc-500" strokeWidth={1.6} aria-hidden="true" />
+                      <h3 className="text-sm font-medium text-zinc-200">{title}</h3>
                     </div>
-                    <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
-                      UI Architecture Preview
-                    </span>
-                  </div>
-
-                  <div className="space-y-4 p-4">
-                    {/* Representative host status strip */}
-                    <div className="grid grid-cols-3 gap-2.5">
-                      <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                        <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                          Host Status
-                        </div>
-                        <div className="mt-1.5">
-                          <StatusBadge value="online" />
-                        </div>
-                      </div>
-                      <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                        <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                          Preset
-                        </div>
-                        <div className="mt-1.5 font-mono text-xs font-medium text-zinc-200">
-                          standard (v3)
-                        </div>
-                      </div>
-                      <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                        <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                          Incident
-                        </div>
-                        <div className="mt-1.5">
-                          <StatusBadge value="open" />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Representative telemetry bar sequence */}
-                    <div className="rounded border border-zinc-800 bg-[#09090b] p-3">
-                      <div className="mb-2 flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-zinc-300">
-                          Sample Telemetry Correlation (CPU vs Threshold 80%)
-                        </span>
-                        <span className="font-mono text-zinc-500">Illustrative</span>
-                      </div>
-                      <div className="grid grid-cols-6 gap-2 pt-2">
-                        {PREVIEW_BARS.map((bar) => (
-                          <div key={bar.time} className="space-y-1.5">
-                            <div className="flex h-16 items-end rounded bg-zinc-900/90 p-1">
-                              <div
-                                className={`w-full rounded-sm ${
-                                  bar.breach ? 'bg-red-500/80' : 'bg-zinc-400/75'
-                                }`}
-                                style={{ height: `${bar.cpu}%` }}
-                              />
-                            </div>
-                            <div className="text-center font-mono text-[10px] text-zinc-500 tabular-nums">
-                              {bar.time}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Representative correlated log / process trace */}
-                    <div className="rounded border border-zinc-800 bg-[#09090b] p-3 font-mono text-[11px] text-zinc-400 space-y-1">
-                      <div className="flex items-center justify-between text-zinc-300">
-                        <span>POST /v1/agents/incidents -&gt; fingerprinted alert</span>
-                        <span className="text-red-400">critical</span>
-                      </div>
-                      <div className="truncate text-zinc-500">
-                        snapshot: cpu=93.2% mem=81.4% top_proc=postgres(pid 4182)
-                      </div>
-                      <div className="truncate text-zinc-500">
-                        journald: systemd[1] oom-killer threshold warning matched window
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                    <p className="mt-2 pl-[26px] text-xs leading-6 text-zinc-500">{description}</p>
+                  </article>
+                ))}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Features Grid */}
-        <section id="features" className="border-b border-zinc-800/80">
-          <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-            <div className="mb-8 max-w-2xl">
-              <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
-                Built for deterministic host observability
-              </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Every workflow in the frontend maps directly to Incidentix backend ingestion,
-                query, and alert-routing endpoints.
-              </p>
+        <section id="workflow" className="border-b border-zinc-800/80">
+          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+            <div className="flex flex-wrap items-end justify-between gap-5">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[.16em] text-zinc-600">Setup and operation</p>
+                <h2 className="mt-3 text-2xl font-medium tracking-tight">From host to investigation</h2>
+              </div>
+              <p className="max-w-sm text-xs leading-6 text-zinc-500">A small Linux agent sends data to the Incidentix API. The console reads the records available to your account.</p>
             </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {FEATURES.map((feat) => {
-                const Icon = feat.icon;
-                return (
-                  <div
-                    key={feat.title}
-                    className="rounded-lg border border-zinc-800/90 bg-[#111113] p-4 space-y-2.5"
-                  >
-                    <div className="flex h-8 w-8 items-center justify-center rounded border border-zinc-800 bg-[#09090b] text-zinc-300">
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <h3 className="text-sm font-medium text-zinc-100">{feat.title}</h3>
-                    <p className="text-xs leading-relaxed text-zinc-400">{feat.description}</p>
+            <div className="mt-9 grid gap-0 border-y border-zinc-800 md:grid-cols-3">
+              {FLOW.map((item, index) => (
+                <article key={item.number} className={`py-5 md:pr-7 ${index > 0 ? 'border-t border-zinc-800 md:border-l md:border-t-0 md:pl-7' : ''}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] tracking-widest text-zinc-600">{item.number}</span>
+                    <ArrowDownRight className="h-4 w-4 text-zinc-700" aria-hidden="true" />
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* How It Works */}
-        <section id="architecture" className="border-b border-zinc-800/80">
-          <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-            <div className="mb-8 max-w-2xl">
-              <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
-                Agent-to-Server Architecture
-              </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Zero manual threshold config files on every machine—configure presets centrally in
-                Incidentix and let agents synchronize on every heartbeat cycle.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-              {WORKFLOW_STEPS.map((item) => (
-                <div
-                  key={item.step}
-                  className="rounded-lg border border-zinc-800/90 bg-[#111113] p-4 space-y-2"
-                >
-                  <span className="font-mono text-xs font-semibold text-zinc-500">
-                    STEP {item.step}
-                  </span>
-                  <h3 className="text-sm font-medium text-zinc-100">{item.title}</h3>
-                  <p className="text-xs leading-relaxed text-zinc-400">{item.detail}</p>
-                </div>
+                  <h3 className="mt-5 text-sm font-medium text-zinc-200">{item.title}</h3>
+                  <p className="mt-2 text-xs leading-6 text-zinc-500">{item.text}</p>
+                </article>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Technical Specs */}
-        <section id="specs">
-          <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-lg border border-zinc-800/90 bg-[#111113] p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-zinc-100">
-                  Security & Reliability Model
-                </h2>
-                <ul className="space-y-2 text-xs text-zinc-400">
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-                    <span>
-                      SHA-256 hashed opaque session (<code className="text-zinc-300">ixs-</code>) and agent (<code className="text-zinc-300">ixa-</code>) bearer tokens stored securely in PostgreSQL.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-                    <span>
-                      Per-endpoint token-bucket rate limiting and strict JSON request size caps on ingestion routes.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-                    <span>
-                      SSRF-validated HTTPS Discord webhook URLs with per-server overrides and user mentions.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-                    <span>
-                      Automated retention cleanup for old telemetry, logs, resolved incidents, and expired sessions.
-                    </span>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="rounded-lg border border-zinc-800/90 bg-[#111113] p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-zinc-100">
-                  Supported Backend API Surfaces
-                </h2>
-                <div className="grid grid-cols-1 gap-2 font-mono text-[11px] text-zinc-400 sm:grid-cols-2">
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/auth/* — Sessions & Webhooks
-                  </div>
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/servers/* — Fleet & Presets
-                  </div>
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/metrics — Range Time Series
-                  </div>
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/logs — Cursor Log Explorer
-                  </div>
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/incidents/:id — Snapshots & Procs
-                  </div>
-                  <div className="rounded border border-zinc-800/80 bg-[#09090b] px-3 py-2">
-                    /v1/admin/* — Role-Gated Ops
-                  </div>
-                </div>
-              </div>
+        <section>
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-5 py-12 sm:px-8">
+            <div className="flex items-center gap-3 text-xs text-zinc-500">
+              <span className={`h-1.5 w-1.5 rounded-full ${apiReady ? 'bg-emerald-500' : 'bg-zinc-600'}`} aria-hidden="true" />
+              {apiReady ? 'API available' : 'API status unavailable'}
+            </div>
+            <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-600">
+              <span className="inline-flex items-center gap-1.5"><Check className="h-3 w-3" aria-hidden="true" /> Linux agent</span>
+              <span className="inline-flex items-center gap-1.5"><Check className="h-3 w-3" aria-hidden="true" /> Metrics and logs</span>
+              <span className="inline-flex items-center gap-1.5"><Check className="h-3 w-3" aria-hidden="true" /> Incident timeline</span>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-zinc-800/90 bg-[#0d0d0f]">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="font-semibold text-zinc-200">Incidentix</span>
-            <span>Linux Infrastructure Monitoring & Incident Investigation</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  apiReady ? 'bg-emerald-400' : 'bg-zinc-600'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{apiReady ? 'Backend Healthy' : 'Backend Status Unknown'}</span>
-            </span>
-            <a
-              href="/login"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/login');
-              }}
-              className="hover:text-zinc-200"
-            >
-              Log In
-            </a>
-            {signupEnabled && (
-              <a
-                href="/signup"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('/signup');
-                }}
-                className="hover:text-zinc-200"
-              >
-                Sign Up
-              </a>
-            )}
+      <footer className="border-t border-zinc-800/80">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-5 py-5 text-[11px] text-zinc-600 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <span>Incidentix · Linux infrastructure monitoring</span>
+          <div className="flex gap-5">
+            <a href="#capabilities" className="hover:text-zinc-300">Capabilities</a>
+            <a href="#workflow" className="hover:text-zinc-300">How it works</a>
+            {!isAuthenticated && <button type="button" onClick={() => onNavigate('/login')} className="hover:text-zinc-300">Log in</button>}
           </div>
         </div>
       </footer>

@@ -169,7 +169,7 @@ export function TelemetryChart({
       ) : (
         <div className="relative mt-3">
           {activePoint && (
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-[11px] tabular-nums">
+            <div className="pointer-events-none absolute right-2 top-2 z-10 flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-[#09090b]/95 px-2.5 py-1.5 text-[11px] tabular-nums shadow-lg">
               <div className="flex items-center gap-2">
                 <span className="font-mono font-semibold text-zinc-100">
                   {formatPercent(activePoint.val)}
