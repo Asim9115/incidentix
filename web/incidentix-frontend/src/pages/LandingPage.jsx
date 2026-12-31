@@ -16,25 +16,8 @@ import { useGetAuthOptionsQuery, useGetHealthQuery } from '../store/api/incident
 import { BrandLogo, Button } from '../components/ui';
 
 const INSTALL_COMMANDS = [
-  'git clone https://github.com/asim9115/incidentix.git',
-  'cd incidentix',
-  'mkdir -p bin',
-  'go build -o bin/incidentix-agent ./cmd/agent',
-  'sudo ./packaging/install.sh ./bin/incidentix-agent',
-].join('\n');
-const AGENT_CONFIG = [
-  'sudoedit /etc/incidentix/agent.env',
-  '',
-  '# Set these values in the file:',
-  'AUTH_TOKEN="paste-the-server-token"',
-  'SERVER_URL="https://your-api-host"',
-  'LOG_UNIT="your-app.service"',
-].join('\n');
-const START_COMMANDS = [
-  'sudo chown root:incidentix /etc/incidentix/agent.env',
-  'sudo chmod 0640 /etc/incidentix/agent.env',
-  'sudo systemctl enable --now incidentix-agent',
-  'sudo systemctl status incidentix-agent',
+  'curl -fLO https://github.com/asim9115/incidentix/releases/download/vX.Y.Z/install-agent.sh',
+  'sudo bash install-agent.sh --version vX.Y.Z',
 ].join('\n');
 
 function CopyCodeBlock({ code, compact = false }) {
@@ -86,8 +69,8 @@ const CAPABILITIES = [
 
 const FLOW = [
   { number: '01', title: 'Register a server', text: 'In the console, choose Register Server, enter a name, and copy the token. It is shown once.' },
-  { number: '02', title: 'Build and install', text: 'On a Linux host with Go and systemd, clone this repository and build the agent.' },
-  { number: '03', title: 'Configure and start', text: 'Set the API URL and copied token, then enable the systemd service.' },
+  { number: '02', title: 'Install a release', text: 'On the Linux host, run the installer from a published release. No repo checkout or Go install is needed.' },
+  { number: '03', title: 'Follow guided setup', text: 'Enter the API URL and copied token when prompted. The installer configures and starts the systemd service.' },
 ];
 
 function ArchitecturePreview() {
@@ -225,7 +208,7 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
                 <p className="font-mono text-[10px] uppercase tracking-[.16em] text-zinc-600">Linux agent setup</p>
                 <h2 className="mt-3 text-2xl font-medium tracking-tight">Install and configure a host</h2>
               </div>
-              <p className="max-w-sm text-xs leading-6 text-zinc-500">The current install path builds from source. You’ll need Go and a systemd based Linux host.</p>
+              <p className="max-w-sm text-xs leading-6 text-zinc-500">Install a published Linux binary with a guided setup. The monitored host needs systemd, curl, and sha256sum.</p>
             </div>
             <div className="mt-9 grid gap-0 border-y border-zinc-800 md:grid-cols-3">
               {FLOW.map((item, index) => (
@@ -239,19 +222,15 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
                 </article>
               ))}
             </div>
-            <div className="mt-8 grid gap-6 lg:grid-cols-2">
-              <div>
-                <h3 className="text-xs font-medium text-zinc-300">Build and install</h3>
-                <p className="mt-1 text-xs leading-5 text-zinc-500">Run from the Linux host you want to monitor:</p>
-                <CopyCodeBlock code={INSTALL_COMMANDS} />
-              </div>
-              <div>
-                <h3 className="text-xs font-medium text-zinc-300">Set credentials and start</h3>
-                <p className="mt-1 text-xs leading-5 text-zinc-500">Edit the environment file with the token from step 1 and your API base URL:</p>
-                <CopyCodeBlock code={AGENT_CONFIG} />
-                <p className="mt-2 text-xs leading-5 text-zinc-500">Set <code className="font-mono text-zinc-400">LOG_UNIT</code> to the systemd unit whose logs you want collected. Then start the service:</p>
-                <CopyCodeBlock code={START_COMMANDS} compact />
-              </div>
+            <div className="mt-8 max-w-3xl">
+              <h3 className="text-xs font-medium text-zinc-300">Install on the Linux host</h3>
+              <p className="mt-1 text-xs leading-5 text-zinc-500">
+                Choose a published version from the <a href="https://github.com/asim9115/incidentix/releases" target="_blank" rel="noreferrer" className="text-blue-300 underline decoration-blue-300/40 underline-offset-2 hover:text-blue-200">GitHub Releases page</a>. Replace <code className="font-mono text-zinc-400">vX.Y.Z</code> in both commands with that release tag, then run them on the monitored host:
+              </p>
+              <CopyCodeBlock code={INSTALL_COMMANDS} />
+              <p className="mt-3 text-xs leading-5 text-zinc-500">
+                The installer detects the host architecture, verifies the downloaded files, and prompts for the API URL, server token, and optional systemd log unit. Check the service with <code className="font-mono text-zinc-400">sudo systemctl status incidentix-agent</code> and inspect agent output with <code className="font-mono text-zinc-400">sudo journalctl -u incidentix-agent -f</code>.
+              </p>
             </div>
           </div>
         </section>
