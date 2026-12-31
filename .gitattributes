@@ -1,0 +1,2 @@
+web/incidentix-frontend/**/*.js linguist-detectable=false
+web/incidentix-frontend/**/*.jsx linguist-detectable=false
