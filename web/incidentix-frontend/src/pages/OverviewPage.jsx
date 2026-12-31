@@ -1,333 +1,188 @@
-import { useMemo } from 'react'
-import { EmptyState } from '../components/common/EmptyState'
-import { MetricBar } from '../components/common/MetricBar'
-import { MetricSparkline } from '../components/common/MetricSparkline'
-import { StatusBadge } from '../components/common/StatusBadge'
+import { ArrowRight, CheckCircle2, FileText, Server } from 'lucide-react';
+import { useMemo } from 'react';
+import { useDispatch } from 'react-redux';
 import {
+  useGetIncidentsQuery,
+  useGetLogsQuery,
+  useGetMetricsQuery,
+  useGetServersQuery,
+  useResolveIncidentMutation,
+} from '../store/api/incidentixApi';
+import { pushToast } from '../store/slices/toastSlice';
+import {
+  EMPTY_ARRAY,
+  formatApiError,
   formatPercent,
   formatRelativeTime,
-  formatTimestamp,
-  getServerName,
-} from '../utils/formatters'
+  formatTimeShort,
+} from '../utils/formatters';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableSkeleton,
+  TelemetryChart,
+} from '../components/ui';
 
-function KpiCard({ label, value, detail, tone = 'default' }) {
-  const valueTone =
-    tone === 'alert'
-      ? 'text-red-400'
-      : tone === 'ok'
-        ? 'text-emerald-400'
-        : 'text-fg'
+export function OverviewPage({ onNavigate }) {
+  const dispatch = useDispatch();
+  const serversQ = useGetServersQuery(undefined, { pollingInterval: 10000 });
+  const incidentsQ = useGetIncidentsQuery({ limit: 100 }, { pollingInterval: 15000 });
+  const metricsQ = useGetMetricsQuery({ limit: 200 }, { pollingInterval: 10000 });
+  const logsQ = useGetLogsQuery({ limit: 25 }, { pollingInterval: 15000 });
+  const [resolveIncident, { isLoading: isResolving }] = useResolveIncidentMutation();
 
-  return (
-    <div className="rounded-sm border border-line bg-surface p-4">
-      <div className="text-[11px] font-medium text-fg-secondary">
-        {label}
-      </div>
-      <div className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${valueTone}`}>
-        {value}
-      </div>
-      <div className="mt-1 font-mono text-[11px] text-fg-muted">
-        {detail}
-      </div>
-    </div>
-  )
-}
-
-export function OverviewPage({
-  servers,
-  metrics,
-  logs,
-  incidents,
-  selectedServerId,
-  onNavigate,
-  onSelectServer,
-}) {
+  const servers = serversQ.data ?? EMPTY_ARRAY;
+  const incidents = incidentsQ.data ?? EMPTY_ARRAY;
+  const metrics = metricsQ.data ?? EMPTY_ARRAY;
+  const logs = logsQ.data ?? EMPTY_ARRAY;
+  const serverLookup = useMemo(() => Object.fromEntries(servers.map((server) => [server.id, server.name])), [servers]);
   const latestByServer = useMemo(() => {
-    const map = new Map()
-    for (const sample of metrics) {
-      if (!map.has(sample.serverId)) {
-        map.set(sample.serverId, sample)
-      }
+    const result = {};
+    for (const metric of metrics) if (!result[metric.server_id]) result[metric.server_id] = metric;
+    return result;
+  }, [metrics]);
+  const activeIncidents = incidents.filter((incident) => incident.status !== 'solved');
+  const onlineCount = servers.filter((server) => server.online).length;
+  const featuredServer = servers.find((server) => latestByServer[server.id]) || servers[0] || null;
+  const featuredMetrics = featuredServer
+    ? metrics.filter((metric) => metric.server_id === featuredServer.id)
+    : metrics;
+
+  const handleResolve = async (incidentId) => {
+    try {
+      await resolveIncident(incidentId).unwrap();
+      dispatch(pushToast({ type: 'success', title: 'Incident marked as resolved' }));
+    } catch (error) {
+      dispatch(pushToast({ type: 'error', title: 'Failed to resolve incident', description: formatApiError(error) }));
     }
-    return map
-  }, [metrics])
-
-  const visibleServers = useMemo(() => {
-    if (selectedServerId === 'all') return servers
-    return servers.filter((s) => s.id === selectedServerId)
-  }, [servers, selectedServerId])
-
-  const onlineCount = visibleServers.filter((s) => s.online).length
-
-  const fleetAverages = useMemo(() => {
-    const activeSamples = visibleServers
-      .map((s) => latestByServer.get(s.id))
-      .filter(Boolean)
-
-    if (activeSamples.length === 0) {
-      return { cpu: null, ram: null, space: null }
-    }
-
-    const sum = activeSamples.reduce(
-      (acc, s) => ({
-        cpu: acc.cpu + s.cpu,
-        ram: acc.ram + s.ram,
-        space: acc.space + s.space,
-      }),
-      { cpu: 0, ram: 0, space: 0 },
-    )
-
-    return {
-      cpu: sum.cpu / activeSamples.length,
-      ram: sum.ram / activeSamples.length,
-      space: sum.space / activeSamples.length,
-    }
-  }, [visibleServers, latestByServer])
-
-  const recentIncidents = incidents.slice(0, 6)
-  const recentLogs = logs.slice(0, 8)
-  const openIncidentCount = incidents.filter((i) => i.status !== 'solved').length
-  const errorLogCount = logs.filter((l) =>
-    ['ERROR', 'ERR', 'CRITICAL', 'CRIT', 'FATAL'].includes(l.severity),
-  ).length
+  };
 
   return (
-    <div className="space-y-6">
-      <section aria-label="Fleet summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          label="Hosts Online"
-          value={`${onlineCount} / ${visibleServers.length}`}
-          detail={
-            selectedServerId === 'all'
-              ? `${latestByServer.size} reporting metrics`
-              : 'Filtered to single host'
-          }
-          tone={visibleServers.length > 0 && onlineCount === visibleServers.length ? 'ok' : 'default'}
-        />
-        <KpiCard
-          label="Mean CPU Load"
-          value={fleetAverages.cpu !== null ? formatPercent(fleetAverages.cpu) : '—'}
-          detail={`${metrics.length} samples loaded`}
-        />
-        <KpiCard
-          label="Mean Memory"
-          value={fleetAverages.ram !== null ? formatPercent(fleetAverages.ram) : '—'}
-          detail={
-            fleetAverages.space !== null
-              ? `Disk avg ${formatPercent(fleetAverages.space)}`
-              : 'No disk samples yet'
-          }
-        />
-        <KpiCard
-          label="Open Incidents"
-          value={openIncidentCount}
-          detail={`${incidents.length} total · ${errorLogCount} error logs`}
-          tone={openIncidentCount > 0 ? 'alert' : 'ok'}
-        />
+    <div className="space-y-8">
+      <section aria-label="Fleet summary" className="grid grid-cols-2 border-y border-zinc-800 sm:grid-cols-4">
+        <SummaryItem label="Servers" value={serversQ.isLoading || serversQ.isError ? '—' : servers.length} note={serversQ.isLoading ? 'Loading inventory' : serversQ.isError ? 'Inventory unavailable' : `${onlineCount} online`} />
+        <SummaryItem label="Active incidents" value={incidentsQ.isLoading || incidentsQ.isError ? '—' : activeIncidents.length} note={incidentsQ.isLoading ? 'Loading incidents' : incidentsQ.isError ? 'Incident query unavailable' : 'Among latest 100 queried'} />
+        <SummaryItem label="Metric samples" value={metricsQ.isLoading || metricsQ.isError ? '—' : metrics.length} note={metricsQ.isLoading ? 'Loading telemetry' : metricsQ.isError ? 'Telemetry unavailable' : 'Latest 200 queried'} />
+        <SummaryItem label="Recent logs" value={logsQ.isLoading || logsQ.isError ? '—' : logs.length} note={logsQ.isLoading ? 'Loading logs' : logsQ.isError ? 'Log query unavailable' : 'Latest 25 queried'} />
       </section>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <MetricSparkline
-          title="CPU Utilization"
-          samples={metrics.slice(0, 40)}
-          valueKey="cpu"
-          threshold={85}
-        />
-        <MetricSparkline
-          title="Memory Utilization"
-          samples={metrics.slice(0, 40)}
-          valueKey="ram"
-          threshold={90}
-        />
-      </div>
-
-      <section aria-labelledby="host-matrix-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="host-matrix-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-            Host Matrix
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate('servers')}
-            className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-          >
-            Manage Servers →
-          </button>
+      <section className="grid gap-8 xl:grid-cols-[1.15fr_.85fr]">
+        <div className="min-w-0">
+          <SectionHeading title="CPU history" detail={featuredServer?.name || 'No registered host'} action="Metrics" onAction={() => onNavigate('/metrics')} />
+          {metricsQ.isLoading ? <TableSkeleton rows={4} cols={3} /> : metricsQ.isError ? (
+            <ErrorBanner title="Telemetry unavailable" message={formatApiError(metricsQ.error)} onRetry={metricsQ.refetch} />
+          ) : (
+            <TelemetryChart
+              title={featuredServer ? `CPU · ${featuredServer.name}` : 'CPU · Fleet'}
+              samples={featuredMetrics}
+              valueKey="cpu"
+              threshold={featuredServer?.cpu_max}
+              serverLookup={serverLookup}
+              heightClass="h-52"
+              emptyText="No CPU samples in this query. Start an agent to send telemetry."
+            />
+          )}
         </div>
 
-        {visibleServers.length === 0 ? (
-          <EmptyState
-            title="No servers registered"
-            description="Register a Linux host to issue a bearer token and begin ingesting CPU, memory, disk, and journal telemetry."
-            action={
-              <button
-                type="button"
-                onClick={() => onNavigate('servers')}
-                className="rounded-sm bg-zinc-100 px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white cursor-pointer"
-              >
-                Register First Server
-              </button>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {visibleServers.map((srv) => {
-              const latest = latestByServer.get(srv.id)
-              const srvOpenIncidents = incidents.filter(
-                (i) => i.serverId === srv.id && i.status !== 'solved',
-              ).length
-              const srvLogs = logs.filter((l) => l.serverId === srv.id).length
-              const lastSeen = srv.lastSeenAt || latest?.ts
-
-              return (
-                <div
-                  key={srv.id}
-                  className="flex flex-col justify-between rounded-sm border border-line bg-surface p-4 transition-colors hover:border-line-strong"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
-                      <div className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectServer(srv.id)
-                            onNavigate('metrics')
-                          }}
-                          className="truncate text-left text-sm font-semibold text-fg hover:underline cursor-pointer"
-                        >
-                          {srv.name}
-                        </button>
-                        <div className="mt-0.5 font-mono text-[11px] text-fg-muted">
-                          {srv.id}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        <StatusBadge value={srv.online ? 'ONLINE' : 'OFFLINE'} />
-                        <span className="font-mono text-[10px] text-fg-muted">
-                          {lastSeen ? formatRelativeTime(lastSeen) : 'no data'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-3.5 space-y-3">
-                      <MetricBar label="CPU" value={latest ? latest.cpu : 0} />
-                      <MetricBar label="RAM" value={latest ? latest.ram : 0} />
-                      <MetricBar label="Disk" value={latest ? latest.space : 0} />
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-line pt-3 font-mono text-[11px] text-fg-muted">
-                    <span>{srvLogs} logs</span>
-                    <span className={srvOpenIncidents > 0 ? 'text-red-400' : ''}>
-                      {srvOpenIncidents} open incident{srvOpenIncidents === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
+        <div className="min-w-0">
+          <SectionHeading title="Active incidents" detail="Open, investigating, and reported" action="All incidents" onAction={() => onNavigate('/incidents')} />
+          {incidentsQ.isLoading ? <TableSkeleton rows={4} cols={3} /> : incidentsQ.isError ? (
+            <ErrorBanner title="Incidents unavailable" message={formatApiError(incidentsQ.error)} onRetry={incidentsQ.refetch} />
+          ) : activeIncidents.length === 0 ? (
+            <EmptyState icon={CheckCircle2} title="No active incidents" description="No unresolved incidents appear in the latest records returned by the API." />
+          ) : (
+            <ul className="divide-y divide-zinc-800 border-y border-zinc-800">
+              {activeIncidents.slice(0, 6).map((incident) => (
+                <li key={incident.id} className="flex items-center gap-3 py-3">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" aria-hidden="true" />
+                  <button type="button" onClick={() => onNavigate(`/incidents/${incident.id}`)} className="min-w-0 flex-1 text-left">
+                    <span className="block truncate font-mono text-xs text-zinc-200">{incident.type}</span>
+                    <span className="mt-1 block truncate text-[11px] text-zinc-500">{serverLookup[incident.server_id] || incident.server_id} · {formatRelativeTime(incident.detected_at || incident.timestamp)}</span>
+                  </button>
+                  <StatusBadge value={incident.severity} />
+                  <Button variant="ghost" size="xs" disabled={isResolving} onClick={() => handleResolve(incident.id)}>Resolve</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <section aria-labelledby="recent-incidents-heading" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-incidents-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-              Recent Incidents
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('incidents')}
-              className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-            >
-              View All →
-            </button>
-          </div>
-
-          {recentIncidents.length === 0 ? (
-            <EmptyState
-              title="No incidents detected"
-              description="Metric and log detector rules have not emitted any incidents yet."
-            />
+      <section className="grid gap-8 xl:grid-cols-[1.2fr_.8fr]">
+        <div className="min-w-0">
+          <SectionHeading title="Server inventory" detail="Latest heartbeat and reported sample" action="Manage servers" onAction={() => onNavigate('/servers')} />
+          {serversQ.isLoading ? <TableSkeleton rows={4} cols={5} /> : serversQ.isError ? (
+            <ErrorBanner title="Server inventory unavailable" message={formatApiError(serversQ.error)} onRetry={serversQ.refetch} />
+          ) : servers.length === 0 ? (
+            <EmptyState icon={Server} title="No servers registered" description="Register a Linux host to get an agent token and begin collecting telemetry." action={<Button variant="primary" size="sm" onClick={() => onNavigate('/servers')}>Register server</Button>} />
           ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-sm border border-line bg-surface">
-              {recentIncidents.map((inc) => (
-                <div
-                  key={inc.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-surface-elevated/60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge value={inc.status} />
-                      <StatusBadge value={inc.severity} />
-                      <span className="truncate font-mono font-medium text-fg">
-                        {inc.type}
-                      </span>
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-fg-muted">
-                      {getServerName(servers, inc.serverId)} ·{' '}
-                      {formatTimestamp(inc.detectedAt || inc.timestamp)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('incidents')}
-                    className="shrink-0 rounded border border-line bg-surface-inset px-2.5 py-1 font-mono text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
-                  >
-                    Inspect
-                  </button>
-                </div>
-              ))}
-            </div>
+            <TableContainer>
+              <Table>
+                <TableHead><tr><th scope="col" className="px-3.5 py-2.5">Server</th><th scope="col" className="px-3.5 py-2.5">Status</th><th scope="col" className="px-3.5 py-2.5 text-right">CPU</th><th scope="col" className="px-3.5 py-2.5 text-right">Memory</th><th scope="col" className="px-3.5 py-2.5 text-right">Disk</th></tr></TableHead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {servers.slice(0, 8).map((server) => {
+                    const latest = metricsQ.isError ? null : latestByServer[server.id];
+                    return <tr key={server.id} className="hover:bg-zinc-900/40">
+                      <td className="px-3.5 py-2.5"><button type="button" onClick={() => onNavigate(`/servers/${server.id}`)} className="text-left text-xs font-medium text-zinc-200 hover:text-white">{server.name}</button><span className="mt-0.5 block text-[10px] text-zinc-600">Seen {formatRelativeTime(server.last_seen_at)}</span></td>
+                      <td className="px-3.5 py-2.5"><StatusBadge value={server.online ? 'online' : 'offline'} /></td>
+                      <td className="px-3.5 py-2.5 text-right font-mono text-xs text-zinc-300">{latest ? formatPercent(latest.cpu) : '—'}</td>
+                      <td className="px-3.5 py-2.5 text-right font-mono text-xs text-zinc-300">{latest ? formatPercent(latest.ram) : '—'}</td>
+                      <td className="px-3.5 py-2.5 text-right font-mono text-xs text-zinc-300">{latest ? formatPercent(latest.space) : '—'}</td>
+                    </tr>;
+                  })}
+                </tbody>
+              </Table>
+            </TableContainer>
           )}
-        </section>
+        </div>
 
-        <section aria-labelledby="recent-logs-heading" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-logs-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-              Latest Journal Stream
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('logs')}
-              className="font-mono text-[11px] text-fg-secondary underline-offset-4 hover:text-fg hover:underline cursor-pointer"
-            >
-              View Stream →
-            </button>
-          </div>
-
-          {recentLogs.length === 0 ? (
-            <EmptyState
-              title="No journal logs ingested"
-              description="Normalized journal entries posted to /v1/agents/logs will appear here."
-            />
+        <div className="min-w-0">
+          <SectionHeading title="Recent logs" detail="Latest entries returned by the API" action="Log explorer" onAction={() => onNavigate('/logs')} />
+          {logsQ.isLoading ? <TableSkeleton rows={5} cols={3} /> : logsQ.isError ? (
+            <ErrorBanner title="Logs unavailable" message={formatApiError(logsQ.error)} onRetry={logsQ.refetch} />
+          ) : logs.length === 0 ? (
+            <EmptyState icon={FileText} title="No recent logs" description="Waiting for logs from connected agents." />
           ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-sm border border-line bg-surface">
-              {recentLogs.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="px-4 py-2.5 text-xs transition-colors hover:bg-surface-elevated/60"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <StatusBadge value={entry.severity} />
-                      <span className="font-mono text-[11px] text-fg-secondary">
-                        {entry.service || entry.source || 'system'}
-                      </span>
-                    </div>
-                    <span className="font-mono text-[10px] text-fg-muted">
-                      {formatRelativeTime(entry.timestamp)}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 truncate font-mono text-[11px] text-fg">
-                    {entry.message}
-                  </p>
-                </div>
+            <ul className="divide-y divide-zinc-800 border-y border-zinc-800">
+              {logs.slice(0, 7).map((entry) => (
+                <li key={entry.id} className="py-2.5">
+                  <div className="flex items-center justify-between gap-3"><span className="truncate font-mono text-[11px] text-zinc-400">{serverLookup[entry.server_id] || entry.server_id} / {entry.service || entry.source || 'system'}</span><span className="shrink-0 font-mono text-[10px] text-zinc-600">{formatTimeShort(entry.timestamp)}</span></div>
+                  <p className="mt-1 line-clamp-2 font-mono text-[11px] leading-5 text-zinc-300">{entry.message || '—'}</p>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
-  )
+  );
+}
+
+function SummaryItem({ label, value, note }) {
+  return (
+    <div className="border-t border-zinc-800 px-3 py-3 first:border-t-0 sm:border-t-0 sm:px-4">
+      <p className="text-xs text-zinc-500">{label}</p>
+      <p className="mt-2 font-mono text-2xl font-medium tracking-tight text-zinc-100 tabular-nums">{value}</p>
+      <p className="mt-1 text-[11px] leading-4 text-zinc-600">{note}</p>
+    </div>
+  );
+}
+
+function SectionHeading({ title, detail, action, onAction }) {
+  return (
+    <div className="mb-3 flex items-end justify-between gap-3">
+      <div>
+        <h2 className="text-sm font-medium text-zinc-100">{title}</h2>
+        <p className="mt-1 text-xs text-zinc-500">{detail}</p>
+      </div>
+      <button type="button" onClick={onAction} className="inline-flex shrink-0 items-center gap-1 text-xs text-zinc-500 hover:text-zinc-200">
+        {action}<ArrowRight className="h-3 w-3" aria-hidden="true" />
+      </button>
+    </div>
+  );
 }

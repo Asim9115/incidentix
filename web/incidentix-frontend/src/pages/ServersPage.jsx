@@ -1,605 +1,748 @@
-import { Fragment, useState } from 'react'
-import { EmptyState } from '../components/common/EmptyState'
-import { ErrorBanner } from '../components/common/ErrorBanner'
-import { StatusBadge } from '../components/common/StatusBadge'
+import {
+  Check,
+  Copy,
+  Eye,
+  KeyRound,
+  Plus,
+  Server,
+  Sliders,
+  Trash2,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useDispatch } from 'react-redux';
 import {
   useDeleteServerMutation,
+  useGetLogsQuery,
+  useGetMetricsQuery,
+  useGetServersQuery,
   useRegisterServerMutation,
   useRotateServerTokenMutation,
   useUpdateServerConfigMutation,
-} from '../store/api/incidentixApi'
-import { formatRelativeTime } from '../utils/formatters'
+} from '../store/api/incidentixApi';
+import { pushToast } from '../store/slices/toastSlice';
+import {
+  EMPTY_ARRAY,
+  formatApiError,
+  formatBytes,
+  formatRelativeTime,
+  formatTime,
+} from '../utils/formatters';
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  Input,
+  MetricBar,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableSkeleton,
+  Tooltip,
+} from '../components/ui';
 
-const PRESET_CONFIGS = {
+const PRESET_DEFAULTS = {
   standard: {
-    scrapeIntervalSec: 10,
-    cpuMax: 85,
-    memoryMax: 90,
-    diskMax: 85,
-    logWindowSec: 120,
-    log4xxMax: 20,
-    log5xxMax: 5,
+    scrape_interval_sec: 15,
+    cpu_max: 85,
+    memory_max: 85,
+    disk_max: 90,
+    log_window_sec: 60,
+    log_4xx_max: 25,
+    log_5xx_max: 10,
   },
   strict: {
-    scrapeIntervalSec: 10,
-    cpuMax: 75,
-    memoryMax: 85,
-    diskMax: 80,
-    logWindowSec: 120,
-    log4xxMax: 10,
-    log5xxMax: 3,
+    scrape_interval_sec: 10,
+    cpu_max: 70,
+    memory_max: 75,
+    disk_max: 80,
+    log_window_sec: 60,
+    log_4xx_max: 10,
+    log_5xx_max: 3,
   },
   relaxed: {
-    scrapeIntervalSec: 15,
-    cpuMax: 95,
-    memoryMax: 95,
-    diskMax: 90,
-    logWindowSec: 300,
-    log4xxMax: 50,
-    log5xxMax: 15,
+    scrape_interval_sec: 30,
+    cpu_max: 95,
+    memory_max: 95,
+    disk_max: 95,
+    log_window_sec: 120,
+    log_4xx_max: 50,
+    log_5xx_max: 25,
   },
-}
+};
 
-const PRESETS = ['standard', 'strict', 'relaxed', 'custom']
+export function ServersPage({ onNavigate }) {
+  const dispatch = useDispatch();
+  const serversQ = useGetServersQuery(undefined, { pollingInterval: 10000 });
+  const metricsQ = useGetMetricsQuery({ limit: 300 }, { pollingInterval: 10000 });
+  const logsQ = useGetLogsQuery({ limit: 100 }, { pollingInterval: 15000 });
 
-function ThresholdFields({ prefix, values, onChange }) {
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-      <div>
-        <label htmlFor={`${prefix}-cpu`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          CPU %
-        </label>
-        <input
-          id={`${prefix}-cpu`}
-          type="number"
-          min={1}
-          max={100}
-          value={values.cpuMax}
-          onChange={(e) => onChange({ ...values, preset: 'custom', cpuMax: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-ram`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          RAM %
-        </label>
-        <input
-          id={`${prefix}-ram`}
-          type="number"
-          min={1}
-          max={100}
-          value={values.memoryMax}
-          onChange={(e) => onChange({ ...values, preset: 'custom', memoryMax: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-disk`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          Disk %
-        </label>
-        <input
-          id={`${prefix}-disk`}
-          type="number"
-          min={1}
-          max={100}
-          value={values.diskMax}
-          onChange={(e) => onChange({ ...values, preset: 'custom', diskMax: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-5xx`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          5xx Limit
-        </label>
-        <input
-          id={`${prefix}-5xx`}
-          type="number"
-          min={1}
-          value={values.log5xxMax}
-          onChange={(e) => onChange({ ...values, preset: 'custom', log5xxMax: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-4xx`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          4xx Limit
-        </label>
-        <input
-          id={`${prefix}-4xx`}
-          type="number"
-          min={1}
-          value={values.log4xxMax}
-          onChange={(e) => onChange({ ...values, preset: 'custom', log4xxMax: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-win`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          Window (s)
-        </label>
-        <input
-          id={`${prefix}-win`}
-          type="number"
-          min={10}
-          max={3600}
-          value={values.logWindowSec}
-          onChange={(e) => onChange({ ...values, preset: 'custom', logWindowSec: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-      <div>
-        <label htmlFor={`${prefix}-int`} className="block font-mono text-[10px] uppercase text-fg-muted">
-          Scrape (s)
-        </label>
-        <input
-          id={`${prefix}-int`}
-          type="number"
-          min={5}
-          max={3600}
-          value={values.scrapeIntervalSec}
-          onChange={(e) => onChange({ ...values, preset: 'custom', scrapeIntervalSec: e.target.value })}
-          className="mt-1 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-xs text-fg focus:border-zinc-400 focus:outline-none"
-        />
-      </div>
-    </div>
-  )
-}
+  const [registerServer, { isLoading: isRegistering }] = useRegisterServerMutation();
+  const [updateConfig, { isLoading: isUpdatingConfig }] = useUpdateServerConfigMutation();
+  const [rotateToken, { isLoading: isRotating }] = useRotateServerTokenMutation();
+  const [deleteServer, { isLoading: isDeleting }] = useDeleteServerMutation();
 
-function toConfigPayload(values) {
-  return {
-    preset: values.preset,
-    scrape_interval_sec: Number(values.scrapeIntervalSec),
-    cpu_max: Number(values.cpuMax),
-    memory_max: Number(values.memoryMax),
-    disk_max: Number(values.diskMax),
-    log_window_sec: Number(values.logWindowSec),
-    log_4xx_max: Number(values.log4xxMax),
-    log_5xx_max: Number(values.log5xxMax),
-  }
-}
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [newName, setNewName] = useState('');
+  const [newPreset, setNewPreset] = useState('standard');
+  const [newWebhook, setNewWebhook] = useState('');
+  const [registerError, setRegisterError] = useState('');
 
-export function ServersPage({ servers, metrics, incidents, onInspectServer }) {
-  const [serverName, setServerName] = useState('')
-  const [createConfig, setCreateConfig] = useState({
-    preset: 'standard',
-    ...PRESET_CONFIGS.standard,
-  })
-  const [copiedKey, setCopiedKey] = useState('')
-  const [issuedTokenInfo, setIssuedTokenInfo] = useState(null)
-  const [editingServerId, setEditingServerId] = useState(null)
-  const [editConfig, setEditConfig] = useState(null)
+  const [issuedTokenInfo, setIssuedTokenInfo] = useState(null);
+  const [copiedToken, setCopiedToken] = useState(false);
 
-  const [registerServer, { isLoading: isRegistering, error: registerError }] =
-    useRegisterServerMutation()
-  const [updateServerConfig, { isLoading: isUpdating, error: updateError }] =
-    useUpdateServerConfigMutation()
-  const [rotateServerToken, { isLoading: isRotating, error: rotateError }] =
-    useRotateServerTokenMutation()
-  const [deleteServer, { isLoading: isDeleting, error: deleteError }] =
-    useDeleteServerMutation()
+  const [editingServer, setEditingServer] = useState(null);
+  const [configForm, setConfigForm] = useState(PRESET_DEFAULTS.standard);
+  const [configPreset, setConfigPreset] = useState('standard');
+  const [configWebhook, setConfigWebhook] = useState('');
+  const [configError, setConfigError] = useState('');
 
-  const applyPreset = (setter, current, preset) => {
-    if (preset === 'custom') {
-      setter({ ...current, preset: 'custom' })
-      return
+  const [confirmRotate, setConfirmRotate] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+
+  const servers = serversQ.data ?? EMPTY_ARRAY;
+  const metrics = metricsQ.data ?? EMPTY_ARRAY;
+  const logs = logsQ.data ?? EMPTY_ARRAY;
+
+  const latestMetricByServer = useMemo(() => {
+    const map = {};
+    for (const m of metrics) {
+      if (!map[m.server_id]) map[m.server_id] = m;
     }
-    setter({ preset, ...PRESET_CONFIGS[preset] })
-  }
+    return map;
+  }, [metrics]);
+
+  // Derive hostnames from ingested logs if present (servers table itself does not store hostname)
+  const hostnameByServer = useMemo(() => {
+    const map = {};
+    for (const entry of logs) {
+      if (!map[entry.server_id] && entry?.data?.hostname) {
+        map[entry.server_id] = entry.data.hostname;
+      }
+    }
+    return map;
+  }, [logs]);
+
+  const visibleServers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return servers.filter((server) => {
+      const statusMatches = statusFilter === 'all' || (statusFilter === 'online' ? server.online : !server.online);
+      const searchMatches = !query || [server.name, server.id, hostnameByServer[server.id]]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query));
+      return statusMatches && searchMatches;
+    });
+  }, [servers, hostnameByServer, searchQuery, statusFilter]);
 
   const handleRegister = async (e) => {
-    e.preventDefault()
-    const trimmed = serverName.trim()
-    if (!trimmed) return
-
+    e.preventDefault();
+    setRegisterError('');
+    if (!newName.trim()) {
+      setRegisterError('Server name is required.');
+      return;
+    }
     try {
-      const result = await registerServer({
-        name: trimmed,
-        ...toConfigPayload(createConfig),
-      }).unwrap()
+      const res = await registerServer({
+        name: newName.trim(),
+        preset: newPreset,
+        discord_webhook_url: newWebhook.trim() || undefined,
+      }).unwrap();
+      setRegisterOpen(false);
+      setNewName('');
+      setNewWebhook('');
       setIssuedTokenInfo({
-        label: 'Server Registered',
-        name: result.name || trimmed,
-        serverId: result.server_id,
-        token: result.token,
-      })
-      setServerName('')
-    } catch {
-      // Handled via registerError
-    }
-  }
-
-  const startEditing = (srv) => {
-    if (editingServerId === srv.id) {
-      setEditingServerId(null)
-      setEditConfig(null)
-      return
-    }
-    setEditingServerId(srv.id)
-    setEditConfig({
-      preset: srv.preset || 'standard',
-      scrapeIntervalSec: srv.scrapeIntervalSec,
-      cpuMax: srv.cpuMax,
-      memoryMax: srv.memoryMax,
-      diskMax: srv.diskMax,
-      logWindowSec: srv.logWindowSec,
-      log4xxMax: srv.log4xxMax,
-      log5xxMax: srv.log5xxMax,
-    })
-  }
-
-  const handleSaveConfig = async (id) => {
-    try {
-      await updateServerConfig({ id, ...toConfigPayload(editConfig) }).unwrap()
-      setEditingServerId(null)
-      setEditConfig(null)
-    } catch {
-      // Handled via updateError
-    }
-  }
-
-  const handleRotateToken = async (srv) => {
-    try {
-      const res = await rotateServerToken(srv.id).unwrap()
-      setIssuedTokenInfo({
-        label: 'Token Rotated',
-        name: srv.name,
+        name: res.name,
         serverId: res.server_id,
         token: res.token,
-      })
-    } catch {
-      // Handled via rotateError
+        title: 'Agent Token Issued',
+      });
+      dispatch(pushToast({ type: 'success', title: `Registered ${res.name}` }));
+    } catch (err) {
+      setRegisterError(formatApiError(err, 'Failed to register server.'));
     }
-  }
+  };
 
-  const handleDelete = async (srv) => {
-    if (!window.confirm(`Delete server "${srv.name}" and all its metrics, logs, and incidents?`)) {
-      return
+  const openEditConfig = (srv) => {
+    setEditingServer(srv);
+    setConfigPreset(srv.preset || 'standard');
+    setConfigForm({
+      scrape_interval_sec: srv.scrape_interval_sec || 15,
+      cpu_max: srv.cpu_max || 85,
+      memory_max: srv.memory_max || 85,
+      disk_max: srv.disk_max || 90,
+      log_window_sec: srv.log_window_sec || 60,
+      log_4xx_max: srv.log_4xx_max || 25,
+      log_5xx_max: srv.log_5xx_max || 10,
+    });
+    setConfigWebhook(srv.discord_webhook_url || '');
+    setConfigError('');
+  };
+
+  const handlePresetChange = (preset) => {
+    setConfigPreset(preset);
+    if (PRESET_DEFAULTS[preset]) {
+      setConfigForm(PRESET_DEFAULTS[preset]);
     }
+  };
+
+  const handleSaveConfig = async (e) => {
+    e.preventDefault();
+    if (!editingServer) return;
+    setConfigError('');
     try {
-      await deleteServer(srv.id).unwrap()
-      if (editingServerId === srv.id) {
-        setEditingServerId(null)
-        setEditConfig(null)
-      }
-    } catch {
-      // Handled via deleteError
+      await updateConfig({
+        serverId: editingServer.id,
+        preset: configPreset,
+        scrape_interval_sec: Number(configForm.scrape_interval_sec),
+        cpu_max: Number(configForm.cpu_max),
+        memory_max: Number(configForm.memory_max),
+        disk_max: Number(configForm.disk_max),
+        log_window_sec: Number(configForm.log_window_sec),
+        log_4xx_max: Number(configForm.log_4xx_max),
+        log_5xx_max: Number(configForm.log_5xx_max),
+        discord_webhook_url: configWebhook.trim(),
+      }).unwrap();
+      setEditingServer(null);
+      dispatch(
+        pushToast({
+          type: 'success',
+          title: 'Configuration updated',
+          description: 'Agent will sync the new config_version on its next poll.',
+        })
+      );
+    } catch (err) {
+      setConfigError(formatApiError(err, 'Failed to update server configuration.'));
     }
-  }
+  };
 
-  const copyText = async (key, value) => {
+  const handleRotateConfirm = async () => {
+    if (!confirmRotate) return;
     try {
-      await navigator.clipboard.writeText(value)
-      setCopiedKey(key)
-      setTimeout(() => setCopiedKey(''), 1800)
-    } catch {
-      // Ignore clipboard failures
+      const res = await rotateToken(confirmRotate.id).unwrap();
+      const srvName = confirmRotate.name;
+      setConfirmRotate(null);
+      setIssuedTokenInfo({
+        name: srvName,
+        serverId: res.server_id,
+        token: res.token,
+        title: 'Agent Token Rotated',
+      });
+      dispatch(pushToast({ type: 'success', title: `Token rotated for ${srvName}` }));
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Token rotation failed',
+          description: formatApiError(err),
+        })
+      );
     }
-  }
+  };
 
-  const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/+$/, '')
+  const handleDeleteConfirm = async () => {
+    if (!confirmDelete) return;
+    try {
+      await deleteServer(confirmDelete.id).unwrap();
+      dispatch(
+        pushToast({
+          type: 'success',
+          title: `Deleted server ${confirmDelete.name}`,
+        })
+      );
+      setConfirmDelete(null);
+    } catch (err) {
+      dispatch(
+        pushToast({
+          type: 'error',
+          title: 'Failed to delete server',
+          description: formatApiError(err),
+        })
+      );
+    }
+  };
 
-  const envSnippet = issuedTokenInfo
-    ? `AUTH_TOKEN="${issuedTokenInfo.token}"
-SERVER_URL="${apiBaseUrl}"
-LOG_UNIT="your-app.service"
-LOG_CURSOR_PATH="/var/lib/incidentix/agent.cursor"`
-    : ''
+  const handleCopyToken = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedToken(true);
+      window.setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      dispatch(
+        pushToast({
+          type: 'warning',
+          title: 'Clipboard blocked',
+          description: 'Copy the token manually from the field.',
+        })
+      );
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <section
-        aria-labelledby="register-server-heading"
-        className="rounded-sm border border-line bg-surface p-5"
-      >
-        <div className="border-b border-line pb-3">
-          <h2 id="register-server-heading" className="text-xs font-semibold uppercase tracking-wider text-fg">
-            Register New Server
-          </h2>
-          <p className="mt-1 text-xs text-fg-secondary">
-            Pick a threshold template or customize values. Your agent only needs <code className="font-mono text-fg">AUTH_TOKEN</code> and <code className="font-mono text-fg">SERVER_URL</code>.
+      {/* Header action strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-xs text-zinc-400">
+            Registered hosts, current heartbeat state, and reported resource samples.
           </p>
         </div>
+        <Button variant="primary" size="sm" onClick={() => setRegisterOpen(true)}>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          Register Server
+        </Button>
+      </div>
 
-        <form onSubmit={handleRegister} className="mt-4 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <label htmlFor="new-server-name" className="sr-only">
-              Server hostname or name
-            </label>
-            <input
-              id="new-server-name"
-              type="text"
-              value={serverName}
-              onChange={(e) => setServerName(e.target.value)}
-              placeholder="hostname or node name (e.g. prod-api-01)"
-              className="flex-1 rounded-sm border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-muted focus:border-zinc-400 focus:outline-none"
+      {!serversQ.isLoading && !serversQ.isError && servers.length > 0 && (
+        <div className="flex flex-col gap-3 border-y border-zinc-800 py-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="grid flex-1 gap-3 sm:max-w-2xl sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <Input
+              label="Find a server"
+              placeholder="Name, hostname, or ID"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
             />
-            <button
-              type="submit"
-              disabled={isRegistering || !serverName.trim()}
-              className="rounded-sm bg-zinc-100 px-5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-            >
-              {isRegistering ? 'Registering…' : 'Issue Token'}
-            </button>
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              options={[
+                { value: 'all', label: 'All statuses' },
+                { value: 'online', label: 'Online' },
+                { value: 'offline', label: 'Offline' },
+              ]}
+            />
           </div>
+          <p className="text-xs text-zinc-500 tabular-nums">
+            {visibleServers.length} of {servers.length} returned
+          </p>
+        </div>
+      )}
 
-          <div className="space-y-3 rounded-sm border border-line bg-surface-inset p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
-                Alert Threshold Template
-              </span>
-              <div role="group" aria-label="Threshold presets" className="flex flex-wrap gap-1.5">
-                {PRESETS.map((p) => {
-                  const active = createConfig.preset === p
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => applyPreset(setCreateConfig, createConfig, p)}
-                      className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] uppercase transition-colors cursor-pointer ${
-                        active
-                          ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                          : 'border-line bg-surface text-fg-secondary hover:border-line-strong hover:text-fg'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+      {/* Inventory */}
+      {serversQ.isLoading ? (
+        <TableSkeleton rows={5} cols={6} />
+      ) : serversQ.isError ? (
+        <ErrorBanner
+          title="Could not load servers"
+          message={formatApiError(serversQ.error)}
+          onRetry={serversQ.refetch}
+        />
+      ) : servers.length === 0 ? (
+        <EmptyState
+          icon={Server}
+          title="No Linux servers registered"
+          description="Register your first server to mint an ixa- agent bearer token and deploy monitoring."
+          action={
+            <Button variant="primary" size="sm" onClick={() => setRegisterOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Register Server
+            </Button>
+          }
+        />
+      ) : visibleServers.length === 0 ? (
+        <EmptyState
+          icon={Server}
+          title="No matching servers"
+          description="Change the search or status filter to see other servers."
+          action={
+            <Button variant="secondary" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); }}>
+              Clear filters
+            </Button>
+          }
+        />
+      ) : (
+        <TableContainer>
+          <Table>
+            <TableHead>
+              <tr>
+                <th scope="col" className="px-3.5 py-2.5">Server / Hostname</th>
+                <th scope="col" className="px-3.5 py-2.5">Status</th>
+                <th scope="col" className="px-3.5 py-2.5">Last Heartbeat</th>
+                <th scope="col" className="px-3.5 py-2.5 min-w-[210px]">Utilization</th>
+                <th scope="col" className="px-3.5 py-2.5">Hardware & Preset</th>
+                <th scope="col" className="px-3.5 py-2.5 text-right">Actions</th>
+              </tr>
+            </TableHead>
+            <tbody className="divide-y divide-zinc-800/70">
+              {visibleServers.map((srv) => {
+                const latest = latestMetricByServer[srv.id];
+                const derivedHost = hostnameByServer[srv.id];
+                return (
+                  <tr key={srv.id} className="hover:bg-zinc-900/40 align-top">
+                    <td className="px-3.5 py-3">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/servers/${srv.id}`)}
+                        className="text-left font-medium text-zinc-100 hover:underline cursor-pointer"
+                      >
+                        {srv.name}
+                      </button>
+                      <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                        {derivedHost ? `host: ${derivedHost}` : 'hostname: —'}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-600">
+                        {srv.id}
+                      </div>
+                    </td>
 
-            <ThresholdFields
-              prefix="create"
-              values={createConfig}
-              onChange={setCreateConfig}
-            />
+                    <td className="px-3.5 py-3">
+                      <StatusBadge value={srv.online ? 'online' : 'offline'} />
+                    </td>
+
+                    <td className="px-3.5 py-3 tabular-nums">
+                      <Tooltip content={formatTime(srv.last_seen_at)}>
+                        <span className="text-zinc-300">
+                          {formatRelativeTime(srv.last_seen_at)}
+                        </span>
+                      </Tooltip>
+                    </td>
+
+                    <td className="px-3.5 py-3 space-y-1.5">
+                      {latest ? (
+                        <>
+                          <MetricBar
+                            label="CPU"
+                            value={latest.cpu}
+                            threshold={srv.cpu_max}
+                          />
+                          <MetricBar
+                            label="RAM"
+                            value={latest.ram}
+                            threshold={srv.memory_max}
+                          />
+                          <MetricBar
+                            label="Disk"
+                            value={latest.space}
+                            threshold={srv.disk_max}
+                          />
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-zinc-500">
+                          {metricsQ.isLoading
+                            ? 'Loading latest samples'
+                            : metricsQ.isError
+                              ? 'Metric query unavailable'
+                              : 'No sample in latest query'}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="px-3.5 py-3 text-[11px] text-zinc-400 tabular-nums space-y-0.5">
+                      <div>
+                        RAM {formatBytes(srv.total_ram)} · Disk{' '}
+                        {formatBytes(srv.total_space)}
+                      </div>
+                      <div className="font-mono text-zinc-500">
+                        {srv.preset || 'standard'} (v{srv.config_version || 1}) ·{' '}
+                        {srv.scrape_interval_sec}s
+                      </div>
+                    </td>
+
+                    <td className="px-3.5 py-3">
+                      <div className="flex items-center justify-end gap-1">
+                        <Tooltip content="View server details & metrics">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Inspect ${srv.name}`}
+                            onClick={() => onNavigate(`/servers/${srv.id}`)}
+                          >
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="Configure thresholds">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Configure ${srv.name}`}
+                            onClick={() => openEditConfig(srv)}
+                          >
+                            <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="Rotate agent token">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Rotate token for ${srv.name}`}
+                            onClick={() => setConfirmRotate(srv)}
+                          >
+                            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="Delete server">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Delete ${srv.name}`}
+                            onClick={() => setConfirmDelete(srv)}
+                            className="text-red-400 hover:text-red-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </Tooltip>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </TableContainer>
+      )}
+
+      {/* Register Server Dialog */}
+      <Dialog
+        open={registerOpen}
+        onClose={() => setRegisterOpen(false)}
+        title="Register Linux Server"
+        description="Generates an ixa- agent bearer token and initial alert preset."
+      >
+        <form onSubmit={handleRegister} className="space-y-4">
+          <Input
+            label="Server Name"
+            placeholder="prod-api-01"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            autoFocus
+            required
+          />
+          <Select
+            label="Threshold Preset"
+            value={newPreset}
+            onChange={(e) => setNewPreset(e.target.value)}
+            options={[
+              { value: 'standard', label: 'Standard (CPU 85% / RAM 85% / Disk 90%)' },
+              { value: 'strict', label: 'Strict (CPU 70% / RAM 75% / Disk 80%)' },
+              { value: 'relaxed', label: 'Relaxed (CPU 95% / RAM 95% / Disk 95%)' },
+            ]}
+          />
+          <Input
+            label="Server Discord Webhook URL (optional)"
+            placeholder="https://discord.com/api/webhooks/..."
+            value={newWebhook}
+            onChange={(e) => setNewWebhook(e.target.value)}
+            hint="Overrides your account webhook specifically for this server."
+          />
+          {registerError && (
+            <ErrorBanner title="Registration error" message={registerError} />
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => setRegisterOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={isRegistering}>
+              Mint Server Token
+            </Button>
           </div>
         </form>
+      </Dialog>
 
-        {registerError ? (
-          <div className="mt-4">
-            <ErrorBanner error={registerError} />
-          </div>
-        ) : null}
-
-        {issuedTokenInfo ? (
-          <div className="mt-4 rounded-sm border border-zinc-600 bg-surface-inset p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-              <span className="font-mono text-xs font-semibold text-emerald-400">
-                {issuedTokenInfo.label}: {issuedTokenInfo.name}
-              </span>
-              <button
-                type="button"
-                onClick={() => setIssuedTokenInfo(null)}
-                className="font-mono text-[11px] text-fg-secondary hover:text-fg cursor-pointer"
+      {/* One-time Token Display Dialog */}
+      <Dialog
+        open={Boolean(issuedTokenInfo)}
+        onClose={() => {
+          setIssuedTokenInfo(null);
+          setCopiedToken(false);
+        }}
+        title={issuedTokenInfo?.title || 'Agent Token'}
+        description={`Store this credential securely for ${issuedTokenInfo?.name}. The backend stores only a SHA-256 hash and will not show this plaintext token again.`}
+        maxWidth="max-w-lg"
+        footer={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setIssuedTokenInfo(null);
+              setCopiedToken(false);
+            }}
+          >
+            Done
+          </Button>
+        }
+      >
+        {issuedTokenInfo && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 rounded-md border border-zinc-700 bg-[#09090b] p-3">
+              <code className="break-all font-mono text-xs text-emerald-300">
+                {issuedTokenInfo.token}
+              </code>
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => handleCopyToken(issuedTokenInfo.token)}
               >
-                Dismiss
-              </button>
+                {copiedToken ? (
+                  <>
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </Button>
             </div>
-            <p className="mt-2.5 text-xs text-fg-secondary">
-              Copy this bearer token now. Only its SHA-256 hash is stored and it cannot be retrieved again.
-            </p>
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div className="rounded border border-line bg-surface p-3">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  Server ID
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-xs text-fg">
-                  <span className="truncate">{issuedTokenInfo.serverId}</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('new-id', issuedTokenInfo.serverId)}
-                    className="shrink-0 rounded border border-line bg-surface-inset px-2 py-0.5 text-[10px] text-fg-secondary hover:border-line-strong hover:text-fg cursor-pointer"
-                  >
-                    {copiedKey === 'new-id' ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-              <div className="rounded border border-line bg-surface p-3">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  Bearer Token (Shown Once)
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-xs text-fg">
-                  <span className="truncate">{issuedTokenInfo.token}</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('new-tok', issuedTokenInfo.token)}
-                    className="shrink-0 rounded border border-line bg-surface-inset px-2 py-0.5 text-[10px] text-fg-secondary hover:border-line-strong hover:text-fg cursor-pointer"
-                  >
-                    {copiedKey === 'new-tok' ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 rounded border border-line bg-surface p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  agent.env Snippet
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyText('new-env', envSnippet)}
-                  className="font-mono text-[11px] text-fg-secondary hover:text-fg hover:underline cursor-pointer"
-                >
-                  {copiedKey === 'new-env' ? 'Copied' : 'Copy Env'}
-                </button>
-              </div>
-              <pre className="mt-2 overflow-x-auto font-mono text-[11px] leading-relaxed text-fg-secondary">
-                {envSnippet}
+            <div className="rounded-md border border-zinc-800 bg-[#09090b] p-3 text-[11px] text-zinc-400">
+              <p className="mb-1.5 font-medium text-zinc-300">Agent configuration snippet:</p>
+              <pre className="overflow-x-auto font-mono text-[11px] text-zinc-400">
+{`export INCIDENTIX_SERVER_URL="https://your-backend-host"
+export INCIDENTIX_AGENT_TOKEN="${issuedTokenInfo.token}"
+incidentix-agent`}
               </pre>
             </div>
-            <span role="status" aria-live="polite" className="sr-only">
-              {copiedKey ? 'Copied to clipboard' : ''}
-            </span>
-          </div>
-        ) : null}
-      </section>
-
-      {updateError ? <ErrorBanner error={updateError} /> : null}
-      {rotateError ? <ErrorBanner error={rotateError} /> : null}
-      {deleteError ? <ErrorBanner error={deleteError} /> : null}
-
-      <section aria-labelledby="host-inventory-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="host-inventory-heading" className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-            Host Inventory ({servers.length})
-          </h2>
-        </div>
-
-        {servers.length === 0 ? (
-          <EmptyState
-            title="No hosts in database"
-            description="Submit a server name above to register your first host."
-          />
-        ) : (
-          <div className="overflow-x-auto rounded-sm border border-line bg-surface">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line bg-surface-inset font-mono text-[10px] uppercase tracking-wider text-fg-muted">
-                  <th scope="col" className="px-4 py-3">Name</th>
-                  <th scope="col" className="px-4 py-3">Status</th>
-                  <th scope="col" className="px-4 py-3">Preset</th>
-                  <th scope="col" className="px-4 py-3 text-right">Samples</th>
-                  <th scope="col" className="px-4 py-3 text-right">Open Incidents</th>
-                  <th scope="col" className="px-4 py-3 text-right">Last Seen</th>
-                  <th scope="col" className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line font-mono text-xs">
-                {servers.map((srv) => {
-                  const srvMetrics = metrics.filter((m) => m.serverId === srv.id)
-                  const openIncidents = incidents.filter(
-                    (i) => i.serverId === srv.id && i.status !== 'solved',
-                  )
-                  const lastSeen = srv.lastSeenAt || srvMetrics[0]?.ts
-                  const isEditing = editingServerId === srv.id
-
-                  return (
-                    <Fragment key={srv.id}>
-                      <tr className="transition-colors hover:bg-surface-elevated/60">
-                        <td className="px-4 py-3">
-                          <div className="font-sans font-medium text-fg">{srv.name}</div>
-                          <div className="text-[11px] text-fg-muted">{srv.id}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusBadge value={srv.online ? 'ONLINE' : 'OFFLINE'} />
-                        </td>
-                        <td className="px-4 py-3 text-fg-secondary uppercase">
-                          {srv.preset} · v{srv.configVersion}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-fg-secondary">
-                          {srvMetrics.length}
-                        </td>
-                        <td className={`px-4 py-3 text-right tabular-nums ${openIncidents.length > 0 ? 'text-red-400 font-medium' : 'text-fg-secondary'}`}>
-                          {openIncidents.length}
-                        </td>
-                        <td className="px-4 py-3 text-right text-fg-muted">
-                          {lastSeen ? formatRelativeTime(lastSeen) : '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex flex-wrap justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onInspectServer(srv.id)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-zinc-500 hover:text-fg cursor-pointer"
-                            >
-                              Telemetry
-                            </button>
-                            <button
-                              type="button"
-                              aria-expanded={isEditing}
-                              onClick={() => startEditing(srv)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-zinc-500 hover:text-fg cursor-pointer"
-                            >
-                              {isEditing ? 'Close' : 'Config'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isRotating}
-                              onClick={() => handleRotateToken(srv)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-zinc-500 hover:text-fg disabled:opacity-40 cursor-pointer"
-                            >
-                              Rotate
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => handleDelete(srv)}
-                              className="rounded-sm border border-line bg-surface-inset px-2 py-1 text-[11px] text-red-400 transition-colors hover:border-red-900 hover:bg-red-950/40 disabled:opacity-40 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                      {isEditing && editConfig ? (
-                        <tr className="bg-surface-inset">
-                          <td colSpan={7} className="border-t border-line p-4">
-                            <div className="space-y-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-mono text-[11px] uppercase tracking-wider text-fg-secondary">
-                                  Edit Thresholds · {srv.name}
-                                </span>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {PRESETS.map((p) => {
-                                    const active = editConfig.preset === p
-                                    return (
-                                      <button
-                                        key={p}
-                                        type="button"
-                                        onClick={() => applyPreset(setEditConfig, editConfig, p)}
-                                        className={`rounded-sm border px-2 py-0.5 font-mono text-[10px] uppercase cursor-pointer ${
-                                          active
-                                            ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                                            : 'border-line bg-surface text-fg-secondary hover:text-fg'
-                                        }`}
-                                      >
-                                        {p}
-                                      </button>
-                                    )
-                                  })}
-                                </div>
-                              </div>
-
-                              <ThresholdFields
-                                prefix={`edit-${srv.id}`}
-                                values={editConfig}
-                                onChange={setEditConfig}
-                              />
-
-                              <div className="flex justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingServerId(null)
-                                    setEditConfig(null)
-                                  }}
-                                  className="rounded-sm border border-line bg-surface px-3 py-1.5 font-mono text-[11px] text-fg-secondary hover:text-fg cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isUpdating}
-                                  onClick={() => handleSaveConfig(srv.id)}
-                                  className="rounded-sm bg-zinc-100 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase text-zinc-950 hover:bg-white disabled:opacity-40 cursor-pointer"
-                                >
-                                  {isUpdating ? 'Saving…' : 'Save Config'}
-                                </button>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  )
-                })}
-              </tbody>
-            </table>
           </div>
         )}
-      </section>
+      </Dialog>
+
+      {/* Edit Threshold Config Dialog */}
+      <Dialog
+        open={Boolean(editingServer)}
+        onClose={() => setEditingServer(null)}
+        title={`Configure ${editingServer?.name || 'Server'}`}
+        description="Updates server config_version; agents pull changes on their next heartbeat."
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleSaveConfig} className="space-y-4">
+          <Select
+            label="Preset"
+            value={configPreset}
+            onChange={(e) => handlePresetChange(e.target.value)}
+            options={[
+              { value: 'standard', label: 'Standard' },
+              { value: 'strict', label: 'Strict' },
+              { value: 'relaxed', label: 'Relaxed' },
+              { value: 'custom', label: 'Custom' },
+            ]}
+          />
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Input
+              label="Scrape Interval (s)"
+              type="number"
+              min={5}
+              max={3600}
+              value={configForm.scrape_interval_sec}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({
+                  ...prev,
+                  scrape_interval_sec: e.target.value,
+                }));
+              }}
+            />
+            <Input
+              label="CPU Max (%)"
+              type="number"
+              min={1}
+              max={100}
+              value={configForm.cpu_max}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({ ...prev, cpu_max: e.target.value }));
+              }}
+            />
+            <Input
+              label="RAM Max (%)"
+              type="number"
+              min={1}
+              max={100}
+              value={configForm.memory_max}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({ ...prev, memory_max: e.target.value }));
+              }}
+            />
+            <Input
+              label="Disk Max (%)"
+              type="number"
+              min={1}
+              max={100}
+              value={configForm.disk_max}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({ ...prev, disk_max: e.target.value }));
+              }}
+            />
+            <Input
+              label="Log Window (s)"
+              type="number"
+              min={10}
+              max={3600}
+              value={configForm.log_window_sec}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({
+                  ...prev,
+                  log_window_sec: e.target.value,
+                }));
+              }}
+            />
+            <Input
+              label="5xx Burst Max"
+              type="number"
+              min={1}
+              value={configForm.log_5xx_max}
+              onChange={(e) => {
+                setConfigPreset('custom');
+                setConfigForm((prev) => ({ ...prev, log_5xx_max: e.target.value }));
+              }}
+            />
+          </div>
+
+          <Input
+            label="Discord Webhook Override"
+            placeholder="https://discord.com/api/webhooks/..."
+            value={configWebhook}
+            onChange={(e) => setConfigWebhook(e.target.value)}
+            hint="Leave empty to fall back to your user profile webhook."
+          />
+
+          {configError && (
+            <ErrorBanner title="Configuration error" message={configError} />
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => setEditingServer(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={isUpdatingConfig}>
+              Save Config
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Rotate Token Confirmation */}
+      <ConfirmDialog
+        open={Boolean(confirmRotate)}
+        onClose={() => setConfirmRotate(null)}
+        onConfirm={handleRotateConfirm}
+        title={`Rotate token for ${confirmRotate?.name || 'server'}?`}
+        description="Immediately invalidates the current ixa- agent token. Any running agent on this host will stop reporting until updated with the new token."
+        confirmLabel="Rotate Token"
+        confirmVariant="primary"
+        isLoading={isRotating}
+      />
+
+      {/* Delete Server Confirmation */}
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+        onConfirm={handleDeleteConfirm}
+        title={`Delete ${confirmDelete?.name || 'server'}?`}
+        description="Permanently removes this server and its telemetry, logs, and incidents from Incidentix. This action cannot be undone."
+        confirmLabel="Delete Server"
+        confirmVariant="danger"
+        isLoading={isDeleting}
+      />
     </div>
-  )
+  );
 }

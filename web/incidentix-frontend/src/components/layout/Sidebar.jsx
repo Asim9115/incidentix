@@ -1,156 +1,160 @@
-const NAV_ITEMS = [
-  { id: 'overview', label: 'Overview', code: '01' },
-  { id: 'servers', label: 'Servers', code: '02' },
-  { id: 'metrics', label: 'Metrics', code: '03' },
-  { id: 'logs', label: 'Logs', code: '04' },
-  { id: 'incidents', label: 'Incidents', code: '05' },
-  { id: 'settings', label: 'Settings', code: '06' },
-  { id: 'admin', label: 'Admin', code: '07', adminOnly: true },
-]
+import {
+  Activity,
+  AlertOctagon,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Server,
+  Settings,
+  Shield,
+  X,
+} from 'lucide-react';
+import { BrandLogo } from '../ui/BrandLogo';
+import { StatusBadge } from '../ui/StatusBadge';
 
 export function Sidebar({
-  activeTab,
-  onSelectTab,
-  counts,
-  openIncidentCount = 0,
-  apiConnected,
-  isFetching,
+  activeRoute,
+  onNavigate,
   user,
-  onSignOut,
+  openIncidentsCount = 0,
+  onLogout,
+  isLoggingOut = false,
+  mobileOpen = false,
+  onCloseMobile,
 }) {
-  return (
-    <aside
-      aria-label="Primary navigation"
-      className="flex w-full shrink-0 flex-col border-b border-line bg-surface lg:w-60 lg:border-b-0 lg:border-r"
-    >
-      <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
-        <div className="flex items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className="flex h-6 w-6 items-center justify-center rounded-xs bg-zinc-100 font-mono text-[11px] font-bold text-zinc-950"
-          >
-            IX
-          </div>
-          <div>
-            <div className="text-xs font-semibold tracking-wider text-fg uppercase">
-              Incidentix
-            </div>
-            <div className="font-mono text-[10px] tracking-wide text-fg-muted">
-              Ops Console
-            </div>
-          </div>
-        </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface-inset px-1.5 py-0.5 font-mono text-[10px] lg:hidden ${
-            apiConnected ? 'text-zinc-200' : 'text-red-400'
-          }`}
+  const navItems = [
+    { id: 'dashboard', path: '/dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'servers', path: '/servers', label: 'Servers', icon: Server },
+    { id: 'metrics', path: '/metrics', label: 'Metrics', icon: Activity },
+    { id: 'logs', path: '/logs', label: 'Logs', icon: FileText },
+    {
+      id: 'incidents',
+      path: '/incidents',
+      label: 'Incidents',
+      icon: AlertOctagon,
+      badge: openIncidentsCount > 0 ? openIncidentsCount : null,
+    },
+    { id: 'settings', path: '/settings', label: 'Settings', icon: Settings },
+  ];
+
+  if (user?.role === 'admin') {
+    navItems.push({
+      id: 'admin',
+      path: '/admin',
+      label: 'Admin',
+      icon: Shield,
+    });
+  }
+
+  const isActive = (itemId) => {
+    if (itemId === 'servers' && activeRoute === 'server-detail') return true;
+    if (itemId === 'incidents' && activeRoute === 'incident-detail') return true;
+    return activeRoute === itemId;
+  };
+
+  const handleNav = (path) => {
+    onNavigate(path);
+    onCloseMobile?.();
+  };
+
+  const content = (
+    <div className="flex h-full w-60 flex-col border-r border-zinc-800/90 bg-[#0d0d0f]">
+      <div className="flex h-14 items-center justify-between border-b border-zinc-800/90 px-4">
+        <button
+          type="button"
+          onClick={() => handleNav('/dashboard')}
+          className="text-left focus:outline-none cursor-pointer"
         >
-          <span
-            aria-hidden="true"
-            className={`h-1.5 w-1.5 rounded-full ${
-              apiConnected ? 'bg-emerald-500' : 'bg-red-500'
-            }`}
-          />
-          {apiConnected ? 'LIVE' : 'DOWN'}
-        </span>
+          <BrandLogo size={20} subtitle="Ops Console" />
+        </button>
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 lg:hidden cursor-pointer"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      <nav aria-label="Sections" className="flex flex-row gap-1 overflow-x-auto p-2.5 lg:flex-1 lg:flex-col">
-        {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
-          const isActive = activeTab === item.id
-          const count = counts[item.id]
-          const hasAlert = item.id === 'incidents' && openIncidentCount > 0
-
+      <nav aria-label="Primary console navigation" className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = isActive(item.id);
           return (
             <button
               key={item.id}
               type="button"
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => onSelectTab(item.id)}
-              className={`group flex shrink-0 items-center justify-between rounded-sm border px-3 py-2 text-left transition-colors cursor-pointer ${
-                isActive
-                  ? 'border-zinc-700 bg-zinc-800/80 text-zinc-50'
-                  : 'border-transparent bg-transparent text-fg-secondary hover:bg-surface-elevated/60 hover:text-fg'
+              onClick={() => handleNav(item.path)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-zinc-800/80 text-zinc-100'
+                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
               }`}
             >
-              <div className="flex items-center gap-2.5">
-                <span
+              <span className="flex items-center gap-2.5">
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${active ? 'text-zinc-100' : 'text-zinc-500'}`}
                   aria-hidden="true"
-                  className={`font-mono text-[10px] ${
-                    isActive ? 'text-zinc-200' : 'text-fg-muted group-hover:text-fg-secondary'
-                  }`}
-                >
-                  {item.code}
+                />
+                <span>{item.label}</span>
+              </span>
+              {item.badge !== null && item.badge !== undefined && (
+                <span className="rounded bg-red-950/80 border border-red-900/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300 tabular-nums">
+                  {item.badge}
                 </span>
-                <span className="text-xs font-medium">{item.label}</span>
-              </div>
-              {hasAlert ? (
-                <span
-                  title={`${openIncidentCount} open incident${openIncidentCount === 1 ? '' : 's'}`}
-                  className="rounded-xs border border-red-900/70 bg-red-950/60 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-red-300"
-                >
-                  {openIncidentCount} open
-                </span>
-              ) : typeof count === 'number' ? (
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    isActive ? 'text-fg-secondary' : 'text-fg-muted'
-                  }`}
-                >
-                  {count}
-                </span>
-              ) : null}
+              )}
             </button>
-          )
+          );
         })}
       </nav>
 
-      <div className="hidden border-t border-line px-4 py-3.5 lg:block">
-        <div className="flex items-center justify-between font-mono text-[11px]">
-          <span className="text-fg-muted">API Gateway</span>
-          <span
-            role="status"
-            aria-live="polite"
-            className={`flex items-center gap-1.5 font-medium ${
-              apiConnected ? 'text-zinc-200' : 'text-red-400'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-block h-2 w-2 rounded-full ${
-                apiConnected
-                  ? isFetching
-                    ? 'bg-emerald-500 animate-pulse'
-                    : 'bg-emerald-500'
-                  : 'bg-red-500'
-              }`}
-            />
-            {apiConnected ? 'ONLINE' : 'OFFLINE'}
-          </span>
-        </div>
-        <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-fg-muted">
-          <span>Press</span>
-          <span>
-            <kbd className="rounded border border-line bg-surface-inset px-1 py-0.5 text-fg-secondary">r</kbd> sync ·{' '}
-            <kbd className="rounded border border-line bg-surface-inset px-1 py-0.5 text-fg-secondary">/</kbd> search
-          </span>
-        </div>
-        {user ? (
-          <div className="mt-3 border-t border-line pt-2.5">
-            <div className="truncate font-mono text-[11px] text-fg">{user.name || user.email}</div>
-            <div className="truncate font-mono text-[10px] text-fg-muted">{user.email}</div>
+      <div className="border-t border-zinc-800/90 p-3">
+        <div className="rounded-md border border-zinc-800/80 bg-[#111113] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs font-medium text-zinc-200">
+              {user?.name || user?.email || 'Operator'}
+            </span>
+            {user?.role && <StatusBadge value={user.role} />}
           </div>
-        ) : null}
-        {onSignOut ? (
+          {user?.email && user?.name && (
+            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{user.email}</p>
+          )}
           <button
             type="button"
-            onClick={onSignOut}
-            className="mt-2.5 w-full rounded-sm border border-line bg-surface-inset px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary transition-colors hover:border-line-strong hover:text-fg cursor-pointer"
+            onClick={onLogout}
+            disabled={isLoggingOut}
+            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100 disabled:opacity-50 cursor-pointer"
           >
-            Sign Out
+            <LogOut className="h-3 w-3" aria-hidden="true" />
+            <span>{isLoggingOut ? 'Signing out...' : 'Sign out'}</span>
           </button>
-        ) : null}
+        </div>
       </div>
-    </aside>
-  )
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="hidden h-screen shrink-0 lg:block">{content}</aside>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex h-full">{content}</div>
+        </div>
+      )}
+    </>
+  );
 }
