@@ -18,8 +18,6 @@ import {
 } from '../utils/formatters';
 import {
   Button,
-  Card,
-  CardContent,
   EmptyState,
   ErrorBanner,
   Input,
@@ -122,10 +120,8 @@ export function IncidentsPage({ onNavigate }) {
   };
 
   return (
-    <div className="space-y-5">
-      {/* Filter & Summary Bar */}
-      <Card>
-        <CardContent className="space-y-3">
+    <div className="space-y-6">
+      <section aria-label="Incident filters" className="space-y-3 border-y border-zinc-800 py-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Select
               label="Server"
@@ -162,8 +158,8 @@ export function IncidentsPage({ onNavigate }) {
             />
             <div className="sm:col-span-2">
               <Input
-                label="Filter Type / Fingerprint / Server"
-                placeholder="cpu_high, oom, prod-api-01..."
+                label="Search incidents"
+                placeholder="Type, server, fingerprint..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 rightSlot={
@@ -176,14 +172,15 @@ export function IncidentsPage({ onNavigate }) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400 tabular-nums">
             <div className="flex items-center gap-4">
               <span>
-                Active: <strong className="text-zinc-100">{activeCount}</strong>
+                Active in results: <strong className="text-zinc-100">{incidentsQ.isLoading || incidentsQ.isError ? '—' : activeCount}</strong>
               </span>
               <span>
-                Resolved: <strong className="text-zinc-100">{resolvedCount}</strong>
+                Resolved in results: <strong className="text-zinc-100">{incidentsQ.isLoading || incidentsQ.isError ? '—' : resolvedCount}</strong>
               </span>
               <span>
-                Showing: <strong className="text-zinc-100">{filteredAndSorted.length}</strong>
+                Matches: <strong className="text-zinc-100">{incidentsQ.isLoading || incidentsQ.isError ? '—' : filteredAndSorted.length}</strong>
               </span>
+              <span className="text-zinc-600">Up to 200 records queried</span>
             </div>
             {(serverId || statusFilter || severityFilter || searchQuery) && (
               <Button
@@ -200,8 +197,7 @@ export function IncidentsPage({ onNavigate }) {
               </Button>
             )}
           </div>
-        </CardContent>
-      </Card>
+      </section>
 
       {/* Incidents Table */}
       {incidentsQ.isLoading ? (

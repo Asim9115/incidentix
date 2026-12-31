@@ -48,20 +48,20 @@ export function MetricCard({
 }) {
   const toneBorder =
     statusTone === 'critical'
-      ? 'border-red-900/60'
+      ? 'border-red-500/70'
       : statusTone === 'warning'
-        ? 'border-amber-900/60'
-        : 'border-zinc-800/90';
+        ? 'border-amber-500/70'
+        : 'border-zinc-800';
 
   return (
     <div
-      className={`rounded-lg border ${toneBorder} bg-[#111113] px-4 py-3.5 ${className}`}
+      className={`border-t-2 ${toneBorder} px-0 py-3.5 ${className}`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
           {label}
         </span>
-        {Icon && <Icon className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />}
+        {Icon && <Icon className="h-3.5 w-3.5 text-zinc-600" aria-hidden="true" />}
       </div>
       <div className="mt-2 flex items-baseline gap-2">
         <span className="font-mono text-2xl font-semibold tracking-tight text-zinc-100 tabular-nums">

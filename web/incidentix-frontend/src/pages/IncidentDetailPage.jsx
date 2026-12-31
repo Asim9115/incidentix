@@ -151,6 +151,11 @@ export function IncidentDetailPage({ incidentId, onNavigate }) {
   const isSolved = incident.status === 'solved';
   const contextLogs =
     snapshot.logs.length > 0 ? snapshot.logs : surroundingLogsQ.data || [];
+  const snapshotHasMetrics = [
+    snapshot.metrics?.cpu,
+    snapshot.metrics?.ram ?? snapshot.metrics?.memory,
+    snapshot.metrics?.space ?? snapshot.metrics?.disk,
+  ].some((value) => typeof value === 'number' && Number.isFinite(value));
 
   return (
     <div className="space-y-5">
@@ -251,27 +256,27 @@ export function IncidentDetailPage({ incidentId, onNavigate }) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {snapshot.metrics ? (
+            {snapshotHasMetrics ? (
               <div className="space-y-3">
                 {typeof snapshot.metrics.cpu === 'number' && (
                   <MetricBar
                     label="CPU Utilization"
                     value={snapshot.metrics.cpu}
-                    threshold={server?.cpu_max ?? 85}
+                    threshold={server?.cpu_max}
                   />
                 )}
                 {typeof (snapshot.metrics.ram ?? snapshot.metrics.memory) === 'number' && (
                   <MetricBar
                     label="Memory Utilization"
                     value={snapshot.metrics.ram ?? snapshot.metrics.memory}
-                    threshold={server?.memory_max ?? 85}
+                    threshold={server?.memory_max}
                   />
                 )}
                 {typeof (snapshot.metrics.space ?? snapshot.metrics.disk) === 'number' && (
                   <MetricBar
                     label="Disk Utilization"
                     value={snapshot.metrics.space ?? snapshot.metrics.disk}
-                    threshold={server?.disk_max ?? 90}
+                    threshold={server?.disk_max}
                   />
                 )}
               </div>

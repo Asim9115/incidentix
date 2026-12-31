@@ -8,8 +8,6 @@ import {
 import { EMPTY_ARRAY, formatApiError, formatTime } from '../utils/formatters';
 import {
   Button,
-  Card,
-  CardContent,
   EmptyState,
   ErrorBanner,
   Input,
@@ -23,9 +21,9 @@ import {
 
 const TIME_WINDOWS = [
   { value: 'all', label: 'Any loaded time' },
-  { value: '15m', label: 'Last 15m (client filter)' },
-  { value: '1h', label: 'Last 1h (client filter)' },
-  { value: '24h', label: 'Last 24h (client filter)' },
+  { value: '15m', label: 'Last 15 minutes' },
+  { value: '1h', label: 'Last hour' },
+  { value: '24h', label: 'Last 24 hours' },
 ];
 
 export function LogsPage() {
@@ -136,10 +134,8 @@ export function LogsPage() {
   };
 
   return (
-    <div className="space-y-5">
-      {/* Filter Controls */}
-      <Card>
-        <CardContent>
+    <div className="space-y-6">
+      <section aria-label="Log filters" className="border-y border-zinc-800 py-3">
           <form onSubmit={handleSearchSubmit} className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <Select
@@ -186,7 +182,7 @@ export function LogsPage() {
               />
 
               <Select
-                label="Time Filter"
+                label="Time range"
                 value={timeWindow}
                 onChange={(e) => {
                   setTimeWindow(e.target.value);
@@ -197,7 +193,7 @@ export function LogsPage() {
 
               <div className="sm:col-span-2">
                 <Input
-                  label="Search Message (q)"
+                  label="Message contains"
                   placeholder="timeout, 502, oom-killer..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
@@ -214,10 +210,14 @@ export function LogsPage() {
               </div>
             </div>
 
+            <p className="text-[11px] leading-5 text-zinc-600">
+              Time range applies to loaded entries. Load older logs to extend the range.
+            </p>
+
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3">
               <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400 tabular-nums">
                 <span>
-                  Loaded: <strong className="text-zinc-100">{combinedLogs.length}</strong> entries
+                  Loaded: <strong className="text-zinc-100">{logsQ.isLoading ? '—' : logsQ.isError ? 'Unavailable' : combinedLogs.length}</strong> entries
                 </span>
                 <Select
                   aria-label="Page batch size"
@@ -255,13 +255,12 @@ export function LogsPage() {
                   </Button>
                 )}
                 <Button type="submit" variant="secondary" size="xs">
-                  Apply Search
+                  Search logs
                 </Button>
               </div>
             </div>
           </form>
-        </CardContent>
-      </Card>
+      </section>
 
       {/* Log Stream Table */}
       {logsQ.isLoading ? (
@@ -296,17 +295,13 @@ export function LogsPage() {
                   const isExpanded = expandedId === entry.id;
                   return (
                     <Fragment key={entry.id}>
-                      <tr
-                        className="hover:bg-zinc-900/40 cursor-pointer"
-                        onClick={() =>
-                          setExpandedId((prev) => (prev === entry.id ? null : entry.id))
-                        }
-                      >
+                      <tr className="hover:bg-zinc-900/40">
                         <td className="px-2.5 py-2.5 text-zinc-500">
                           <button
                             type="button"
                             aria-expanded={isExpanded}
-                            aria-label={isExpanded ? 'Collapse log details' : 'Expand log details'}
+                            aria-label={`${isExpanded ? 'Collapse' : 'Expand'} details for log from ${entry.service || entry.source || 'system'}`}
+                            onClick={() => setExpandedId((prev) => (prev === entry.id ? null : entry.id))}
                             className="rounded p-0.5 hover:text-zinc-200 cursor-pointer"
                           >
                             {isExpanded ? (

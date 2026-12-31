@@ -192,11 +192,15 @@ export function App() {
     title: 'Console',
     subtitle: '',
   };
-  const openIncidentsCount = (openIncidentsQ.data || []).length;
-  const apiHealthy = healthQ.isSuccess && healthQ.data?.status === 'ok';
+  const openIncidentsCount = openIncidentsQ.isSuccess ? openIncidentsQ.data.length : null;
+  const apiStatus = healthQ.isSuccess && healthQ.data?.status === 'ok'
+    ? 'connected'
+    : healthQ.isLoading
+      ? 'checking'
+      : 'unreachable';
 
   return (
-    <div className="flex min-h-screen bg-[#09090b] text-zinc-100">
+    <div className="flex h-screen overflow-hidden bg-[#09090b] text-zinc-100">
       <Sidebar
         activeRoute={route.name}
         onNavigate={navigate}
@@ -208,7 +212,7 @@ export function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           title={headerMeta.title}
           subtitle={headerMeta.subtitle}
@@ -216,10 +220,10 @@ export function App() {
           onRefresh={handleRefresh}
           isRefreshing={isFetchingAny}
           lastRefreshedAt={lastRefreshedAt}
-          apiHealthy={apiHealthy}
+          apiStatus={apiStatus}
         />
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 lg:p-6">
+        <main className="mx-auto min-h-0 w-full max-w-7xl flex-1 overflow-y-auto p-4 lg:p-6">
           {route.name === 'dashboard' && <OverviewPage onNavigate={navigate} />}
           {route.name === 'servers' && <ServersPage onNavigate={navigate} />}
           {route.name === 'server-detail' && (

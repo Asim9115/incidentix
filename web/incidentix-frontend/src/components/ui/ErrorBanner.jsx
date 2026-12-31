@@ -10,7 +10,7 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className={`flex flex-col gap-3 rounded-lg border border-red-900/60 bg-red-950/25 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${className}`}
+      className={`flex flex-col gap-3 border-l-2 border-red-500/70 bg-red-950/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${className}`}
     >
       <div className="flex items-start gap-2.5">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />

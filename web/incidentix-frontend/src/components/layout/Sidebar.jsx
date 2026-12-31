@@ -139,7 +139,7 @@ export function Sidebar({
 
   return (
     <>
-      <aside className="hidden lg:block lg:shrink-0">{content}</aside>
+      <aside className="hidden h-screen shrink-0 lg:block">{content}</aside>
       {mobileOpen && (
         <div
           className="fixed inset-0 z-50 flex lg:hidden"

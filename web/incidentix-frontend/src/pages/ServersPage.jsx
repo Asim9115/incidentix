@@ -86,6 +86,8 @@ export function ServersPage({ onNavigate }) {
   const [deleteServer, { isLoading: isDeleting }] = useDeleteServerMutation();
 
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [newName, setNewName] = useState('');
   const [newPreset, setNewPreset] = useState('standard');
   const [newWebhook, setNewWebhook] = useState('');
@@ -125,6 +127,17 @@ export function ServersPage({ onNavigate }) {
     }
     return map;
   }, [logs]);
+
+  const visibleServers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return servers.filter((server) => {
+      const statusMatches = statusFilter === 'all' || (statusFilter === 'online' ? server.online : !server.online);
+      const searchMatches = !query || [server.name, server.id, hostnameByServer[server.id]]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query));
+      return statusMatches && searchMatches;
+    });
+  }, [servers, hostnameByServer, searchQuery, statusFilter]);
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -270,12 +283,12 @@ export function ServersPage({ onNavigate }) {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header action strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs text-zinc-400">
-            Manage registered Linux nodes, agent credentials, and threshold presets.
+            Registered hosts, current heartbeat state, and reported resource samples.
           </p>
         </div>
         <Button variant="primary" size="sm" onClick={() => setRegisterOpen(true)}>
@@ -283,6 +296,32 @@ export function ServersPage({ onNavigate }) {
           Register Server
         </Button>
       </div>
+
+      {!serversQ.isLoading && !serversQ.isError && servers.length > 0 && (
+        <div className="flex flex-col gap-3 border-y border-zinc-800 py-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="grid flex-1 gap-3 sm:max-w-2xl sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <Input
+              label="Find a server"
+              placeholder="Name, hostname, or ID"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              options={[
+                { value: 'all', label: 'All statuses' },
+                { value: 'online', label: 'Online' },
+                { value: 'offline', label: 'Offline' },
+              ]}
+            />
+          </div>
+          <p className="text-xs text-zinc-500 tabular-nums">
+            {visibleServers.length} of {servers.length} returned
+          </p>
+        </div>
+      )}
 
       {/* Inventory */}
       {serversQ.isLoading ? (
@@ -305,6 +344,17 @@ export function ServersPage({ onNavigate }) {
             </Button>
           }
         />
+      ) : visibleServers.length === 0 ? (
+        <EmptyState
+          icon={Server}
+          title="No matching servers"
+          description="Change the search or status filter to see other servers."
+          action={
+            <Button variant="secondary" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); }}>
+              Clear filters
+            </Button>
+          }
+        />
       ) : (
         <TableContainer>
           <Table>
@@ -319,7 +369,7 @@ export function ServersPage({ onNavigate }) {
               </tr>
             </TableHead>
             <tbody className="divide-y divide-zinc-800/70">
-              {servers.map((srv) => {
+              {visibleServers.map((srv) => {
                 const latest = latestMetricByServer[srv.id];
                 const derivedHost = hostnameByServer[srv.id];
                 return (
@@ -373,7 +423,11 @@ export function ServersPage({ onNavigate }) {
                         </>
                       ) : (
                         <span className="text-[11px] text-zinc-500">
-                          Awaiting first heartbeat
+                          {metricsQ.isLoading
+                            ? 'Loading latest samples'
+                            : metricsQ.isError
+                              ? 'Metric query unavailable'
+                              : 'No sample in latest query'}
                         </span>
                       )}
                     </td>

@@ -139,15 +139,15 @@ export function TelemetryChart({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-[11px] tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
           <div>
-            <span className="text-zinc-500">Cur </span>
+            <span className="text-zinc-500">Current </span>
             <span className="font-mono font-medium text-zinc-100">
               {stats.current !== null ? formatPercent(stats.current) : '—'}
             </span>
           </div>
           <div>
-            <span className="text-zinc-500">Avg </span>
+            <span className="text-zinc-500">Average </span>
             <span className="font-mono text-zinc-300">
               {stats.avg !== null ? formatPercent(stats.avg) : '—'}
             </span>
@@ -158,7 +158,7 @@ export function TelemetryChart({
               {stats.peak !== null ? formatPercent(stats.peak) : '—'}
             </span>
           </div>
-          <span className="text-zinc-600">{ordered.length} pts</span>
+          <span className="text-zinc-600">{ordered.length} samples</span>
         </div>
       </div>
 

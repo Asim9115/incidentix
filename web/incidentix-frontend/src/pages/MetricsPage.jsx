@@ -9,10 +9,6 @@ import {
   getRangeBounds,
 } from '../utils/formatters';
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   ChartSkeleton,
   EmptyState,
   ErrorBanner,
@@ -25,12 +21,12 @@ import {
 } from '../components/ui';
 
 const TIME_RANGES = [
-  { key: '15m', label: '15m' },
-  { key: '1h', label: '1h' },
-  { key: '6h', label: '6h' },
-  { key: '24h', label: '24h' },
-  { key: '7d', label: '7d' },
-  { key: 'all', label: 'All' },
+  { key: '15m', label: '15 min' },
+  { key: '1h', label: '1 hour' },
+  { key: '6h', label: '6 hours' },
+  { key: '24h', label: '24 hours' },
+  { key: '7d', label: '7 days' },
+  { key: 'all', label: 'All time' },
 ];
 
 export function MetricsPage() {
@@ -70,6 +66,10 @@ export function MetricsPage() {
     () => servers.find((s) => s.id === serverId) || null,
     [servers, serverId]
   );
+  const chartServer = selectedServer || (servers.length === 1 ? servers[0] : null);
+  const chartSamples = chartServer
+    ? metrics.filter((metric) => metric.server_id === chartServer.id)
+    : metrics;
 
   const handleRangeChange = (key) => {
     setRangeKey(key);
@@ -77,16 +77,14 @@ export function MetricsPage() {
   };
 
   return (
-    <div className="space-y-5">
-      {/* Controls Bar */}
-      <Card>
-        <CardContent className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-6">
+      <section aria-label="Metric query controls" className="flex flex-col gap-4 border-y border-zinc-800 py-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex flex-wrap items-end gap-3">
             <Select
-              label="Target Server"
+              label="Server"
               value={serverId}
               onChange={(e) => setServerId(e.target.value)}
-              className="w-52"
+              className="w-56"
               options={[
                 { value: '', label: 'All servers' },
                 ...servers.map((s) => ({
@@ -97,27 +95,27 @@ export function MetricsPage() {
             />
 
             <Select
-              label="Sample Cap"
+              label="Maximum samples"
               value={String(limit)}
               onChange={(e) => setLimit(Number(e.target.value))}
-              className="w-32"
+              className="w-36"
               options={[
-                { value: '100', label: '100 pts' },
-                { value: '200', label: '200 pts' },
-                { value: '500', label: '500 pts' },
-                { value: '1000', label: '1000 pts' },
+                { value: '100', label: '100' },
+                { value: '200', label: '200' },
+                { value: '500', label: '500' },
+                { value: '1000', label: '1,000' },
               ]}
             />
           </div>
 
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-zinc-300">
-              Time Window (UTC/Local)
+              Time range · local time
             </span>
             <div
               role="group"
               aria-label="Metrics time window"
-              className="inline-flex rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
+              className="flex flex-wrap gap-1"
             >
               {TIME_RANGES.map((r) => {
                 const active = rangeKey === r.key;
@@ -127,10 +125,10 @@ export function MetricsPage() {
                     type="button"
                     onClick={() => handleRangeChange(r.key)}
                     aria-pressed={active}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`border-b px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
-                        ? 'bg-zinc-800 text-zinc-100'
-                        : 'text-zinc-400 hover:text-zinc-200'
+                        ? 'border-zinc-200 text-zinc-100'
+                        : 'border-transparent text-zinc-500 hover:text-zinc-200'
                     }`}
                   >
                     {r.label}
@@ -139,17 +137,8 @@ export function MetricsPage() {
               })}
             </div>
           </div>
-        </CardContent>
-      </Card>
+      </section>
 
-      {servers.length > 1 && !serverId && (
-        <p className="text-[11px] text-zinc-500">
-          Viewing combined fleet samples. Select a single server above to overlay its configured
-          CPU, memory, and disk alert threshold lines.
-        </p>
-      )}
-
-      {/* Charts */}
       {metricsQ.isLoading ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <ChartSkeleton />
@@ -162,56 +151,70 @@ export function MetricsPage() {
           message={formatApiError(metricsQ.error)}
           onRetry={metricsQ.refetch}
         />
+      ) : serversQ.isLoading ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <ChartSkeleton />
+          <ChartSkeleton />
+          <ChartSkeleton />
+        </div>
+      ) : serversQ.isError ? (
+        <ErrorBanner
+          title="Could not load server inventory"
+          message={formatApiError(serversQ.error)}
+          onRetry={serversQ.refetch}
+        />
+      ) : servers.length > 1 && !serverId ? (
+        <div className="border-y border-zinc-800 py-5">
+          <h2 className="text-sm font-medium text-zinc-200">Choose a server to plot its history</h2>
+          <p className="mt-1 text-xs leading-5 text-zinc-500">
+            Fleet samples remain available in the table below. A single time-series line needs one server’s measurements.
+          </p>
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <TelemetryChart
-            title="CPU Utilization (%)"
-            samples={metrics}
+            title={`CPU · ${chartServer?.name || 'Server'}`}
+            samples={chartSamples}
             valueKey="cpu"
-            threshold={selectedServer?.cpu_max}
+            threshold={chartServer?.cpu_max}
             serverLookup={serverLookup}
             color="#f4f4f5"
             fillColor="rgba(244, 244, 245, 0.08)"
           />
           <TelemetryChart
-            title="Memory Utilization (%)"
-            samples={metrics}
+            title={`Memory · ${chartServer?.name || 'Server'}`}
+            samples={chartSamples}
             valueKey="ram"
-            threshold={selectedServer?.memory_max}
+            threshold={chartServer?.memory_max}
             serverLookup={serverLookup}
-            color="#38bdf8"
-            fillColor="rgba(56, 189, 248, 0.08)"
+            color="#a1a1aa"
+            fillColor="rgba(161, 161, 170, 0.06)"
           />
           <TelemetryChart
-            title="Disk Utilization (%)"
-            samples={metrics}
+            title={`Disk · ${chartServer?.name || 'Server'}`}
+            samples={chartSamples}
             valueKey="space"
-            threshold={selectedServer?.disk_max}
+            threshold={chartServer?.disk_max}
             serverLookup={serverLookup}
-            color="#fbbf24"
-            fillColor="rgba(251, 191, 36, 0.08)"
+            color="#71717a"
+            fillColor="rgba(113, 113, 122, 0.06)"
           />
         </div>
       )}
 
-      {/* Raw Sample Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Telemetry Samples ({metrics.length})</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
+      <section>
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-medium text-zinc-100">Returned samples</h2>
+          <span className="text-[11px] text-zinc-500 tabular-nums">{metricsQ.isLoading ? 'Loading' : metricsQ.isError ? 'Unavailable' : `${metrics.length} rows returned · showing up to 50`}</span>
+        </div>
           {metricsQ.isLoading ? (
-            <div className="p-4">
-              <TableSkeleton rows={6} cols={5} />
-            </div>
+            <TableSkeleton rows={6} cols={5} />
           ) : metrics.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                icon={Activity}
-                title="No metric samples in selected range"
-                description="Try expanding the time window or verify that your Linux agent is sending heartbeats."
-              />
-            </div>
+            <EmptyState
+              icon={Activity}
+              title="No metric samples in selected range"
+              description="Try expanding the time window or verify that your Linux agent is sending heartbeats."
+            />
           ) : (
             <TableContainer className="border-0 rounded-none">
               <Table>
@@ -248,8 +251,7 @@ export function MetricsPage() {
               </Table>
             </TableContainer>
           )}
-        </CardContent>
-      </Card>
+      </section>
     </div>
   );
 }

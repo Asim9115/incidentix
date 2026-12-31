@@ -100,6 +100,14 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
           <nav aria-label="Main navigation" className="hidden items-center gap-7 text-xs text-zinc-500 md:flex">
             <a href="#capabilities" className="transition-colors hover:text-zinc-200">Capabilities</a>
             <a href="#workflow" className="transition-colors hover:text-zinc-200">How it works</a>
+            <a
+              href="https://github.com/asim9115/incidentix"
+              target="_blank"
+              rel="noreferrer"
+              className="transition-colors hover:text-zinc-200"
+            >
+              GitHub
+            </a>
           </nav>
           <div className="flex items-center gap-4">
             {isAuthenticated ? (

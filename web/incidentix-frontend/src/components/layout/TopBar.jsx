@@ -9,7 +9,7 @@ export function TopBar({
   onRefresh,
   isRefreshing = false,
   lastRefreshedAt,
-  apiHealthy,
+  apiStatus,
   actions = null,
 }) {
   return (
@@ -34,18 +34,28 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
-        {apiHealthy !== undefined && (
+        {apiStatus && (
           <div
             className="hidden items-center gap-1.5 rounded border border-zinc-800 bg-[#111113] px-2 py-1 text-[11px] text-zinc-400 md:inline-flex"
             title="Backend /healthz status"
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                apiHealthy ? 'bg-emerald-400' : 'bg-red-400'
+                apiStatus === 'connected'
+                  ? 'bg-emerald-400'
+                  : apiStatus === 'checking'
+                    ? 'bg-zinc-500'
+                    : 'bg-red-400'
               }`}
               aria-hidden="true"
             />
-            <span>{apiHealthy ? 'API Connected' : 'API Unreachable'}</span>
+            <span>
+              {apiStatus === 'connected'
+                ? 'API connected'
+                : apiStatus === 'checking'
+                  ? 'Checking API'
+                  : 'API unavailable'}
+            </span>
           </div>
         )}
 
