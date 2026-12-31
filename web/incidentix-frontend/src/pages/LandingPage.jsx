@@ -4,15 +4,62 @@ import {
   ArrowRight,
   BellRing,
   Check,
+  Copy,
   Cpu,
   FileText,
-  Lock,
   Server,
   ShieldAlert,
   Terminal,
 } from 'lucide-react';
+import { useState } from 'react';
 import { useGetAuthOptionsQuery, useGetHealthQuery } from '../store/api/incidentixApi';
 import { BrandLogo, Button } from '../components/ui';
+
+const INSTALL_COMMANDS = [
+  'git clone https://github.com/asim9115/incidentix.git',
+  'cd incidentix',
+  'mkdir -p bin',
+  'go build -o bin/incidentix-agent ./cmd/agent',
+  'sudo ./packaging/install.sh ./bin/incidentix-agent',
+].join('\n');
+const AGENT_CONFIG = [
+  'sudoedit /etc/incidentix/agent.env',
+  '',
+  '# Set these values in the file:',
+  'AUTH_TOKEN="paste-the-server-token"',
+  'SERVER_URL="https://your-api-host"',
+  'LOG_UNIT="your-app.service"',
+].join('\n');
+const START_COMMANDS = [
+  'sudo chown root:incidentix /etc/incidentix/agent.env',
+  'sudo chmod 0640 /etc/incidentix/agent.env',
+  'sudo systemctl enable --now incidentix-agent',
+  'sudo systemctl status incidentix-agent',
+].join('\n');
+
+function CopyCodeBlock({ code, compact = false }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="mt-3 overflow-hidden border border-zinc-800 bg-[#0d0f0e]">
+      <div className="flex justify-end border-b border-zinc-800 px-2 py-1">
+        <button type="button" onClick={handleCopy} aria-label={copied ? 'Copied commands' : 'Copy commands'} className="inline-flex items-center gap-1.5 px-1.5 py-1 text-[10px] text-zinc-500 transition-colors hover:text-zinc-200">
+          {copied ? <Check className="h-3 w-3" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className={"overflow-x-auto px-4 font-mono text-[11px] leading-6 text-zinc-300 " + (compact ? 'py-2.5' : 'py-3')}><code>{code}</code></pre>
+    </div>
+  );
+}
 
 const CAPABILITIES = [
   {
@@ -38,9 +85,9 @@ const CAPABILITIES = [
 ];
 
 const FLOW = [
-  { number: '01', title: 'Register a host', text: 'Create a server record and configure its thresholds.' },
-  { number: '02', title: 'Run the agent', text: 'Install the Linux agent with its server token.' },
-  { number: '03', title: 'Investigate signals', text: 'Use the console to inspect telemetry, logs and incidents.' },
+  { number: '01', title: 'Register a server', text: 'In the console, choose Register Server, enter a name, and copy the token. It is shown once.' },
+  { number: '02', title: 'Build and install', text: 'On a Linux host with Go and systemd, clone this repository and build the agent.' },
+  { number: '03', title: 'Configure and start', text: 'Set the API URL and copied token, then enable the systemd service.' },
 ];
 
 function ArchitecturePreview() {
@@ -75,10 +122,6 @@ function ArchitecturePreview() {
           <p className="text-sm font-medium text-zinc-200">Operator console</p>
           <p className="mt-1 text-xs leading-5 text-zinc-500">Explore the data your hosts have actually sent.</p>
         </div>
-      </div>
-      <div className="flex items-center gap-2 border-t border-zinc-800 px-4 py-3 text-[11px] text-zinc-500">
-        <Lock className="h-3 w-3" aria-hidden="true" />
-        The preview contains no sample telemetry or account data.
       </div>
     </div>
   );
@@ -179,10 +222,10 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
           <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
             <div className="flex flex-wrap items-end justify-between gap-5">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[.16em] text-zinc-600">Setup and operation</p>
-                <h2 className="mt-3 text-2xl font-medium tracking-tight">From host to investigation</h2>
+                <p className="font-mono text-[10px] uppercase tracking-[.16em] text-zinc-600">Linux agent setup</p>
+                <h2 className="mt-3 text-2xl font-medium tracking-tight">Install and configure a host</h2>
               </div>
-              <p className="max-w-sm text-xs leading-6 text-zinc-500">A small Linux agent sends data to the Incidentix API. The console reads the records available to your account.</p>
+              <p className="max-w-sm text-xs leading-6 text-zinc-500">The current install path builds from source. You’ll need Go and a systemd based Linux host.</p>
             </div>
             <div className="mt-9 grid gap-0 border-y border-zinc-800 md:grid-cols-3">
               {FLOW.map((item, index) => (
@@ -195,6 +238,20 @@ export function LandingPage({ onNavigate, isAuthenticated }) {
                   <p className="mt-2 text-xs leading-6 text-zinc-500">{item.text}</p>
                 </article>
               ))}
+            </div>
+            <div className="mt-8 grid gap-6 lg:grid-cols-2">
+              <div>
+                <h3 className="text-xs font-medium text-zinc-300">Build and install</h3>
+                <p className="mt-1 text-xs leading-5 text-zinc-500">Run from the Linux host you want to monitor:</p>
+                <CopyCodeBlock code={INSTALL_COMMANDS} />
+              </div>
+              <div>
+                <h3 className="text-xs font-medium text-zinc-300">Set credentials and start</h3>
+                <p className="mt-1 text-xs leading-5 text-zinc-500">Edit the environment file with the token from step 1 and your API base URL:</p>
+                <CopyCodeBlock code={AGENT_CONFIG} />
+                <p className="mt-2 text-xs leading-5 text-zinc-500">Set <code className="font-mono text-zinc-400">LOG_UNIT</code> to the systemd unit whose logs you want collected. Then start the service:</p>
+                <CopyCodeBlock code={START_COMMANDS} compact />
+              </div>
             </div>
           </div>
         </section>
