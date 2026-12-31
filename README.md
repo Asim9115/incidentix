@@ -126,36 +126,43 @@ AUTH_TOKEN="idx-..." SERVER_URL="http://127.0.0.1:8080" LOG_UNIT="your-app.servi
 
 ### 3. Monitored Linux VMs (Agent)
 
-Build the static Linux binary:
+#### Install a release
+
+Create a server in the Incidentix dashboard and copy its agent token. On the monitored Linux VM, download the installer from the release you want and run it with that same version:
 
 ```bash
-make build-agent
+curl -fL https://github.com/asim9115/incidentix/releases/download/v0.1.0/install-agent.sh -o install-agent.sh
+sudo bash install-agent.sh --version v0.1.0
 ```
 
-Copy `bin/incidentix-agent` and `packaging/` to the target VM and install as a `systemd` service:
+The installer downloads the matching `amd64` or `arm64` agent and systemd unit, verifies their SHA-256 checksums, then asks for the hosted API URL, token, and optional log unit. It creates a restricted `incidentix` system user, saves configuration in `/etc/incidentix/agent.env`, and enables the service. The monitored VM does not need the repo or Go installed. To update the token or API URL later, edit the config and restart the service:
 
 ```bash
-sudo ./packaging/install.sh ./bin/incidentix-agent
+sudoedit /etc/incidentix/agent.env
+sudo systemctl restart incidentix-agent
 ```
 
-Create `/etc/incidentix/agent.env` (`chmod 640`, owned by `root:incidentix`) using `agent.env.example`:
-
-```dotenv
-AUTH_TOKEN="idx-..."
-SERVER_URL="https://api.your-domain.com"
-LOG_UNIT="your-app.service"
-LOG_ENVIRONMENT="production"
-LOG_CURSOR_PATH="/var/lib/incidentix/agent.cursor"
-```
-
-Then start the agent:
+Check service status and follow its logs:
 
 ```bash
-sudo systemctl enable --now incidentix-agent
 sudo systemctl status incidentix-agent
+sudo journalctl -u incidentix-agent -f
 ```
 
-> **Note:** Scope `LOG_UNIT` / `LOG_IDENTIFIER` strictly to your application service. `cmd/agent` rejects `incidentix-agent` and `incidentix-api` units to prevent self-log feedback loops.
+For development from a repository checkout, `make agent-install` still builds the local binary and invokes the same guided setup.
+
+If log collection is enabled, the installer adds the service account to `systemd-journal`. Set `LOG_UNIT` to one application unit, such as `your-app.service`. The agent rejects its own unit names to prevent a log feedback loop.
+
+#### Agent recovery behavior
+
+- **API unavailable / timeout / server error:** the agent retries requests with short exponential backoff. Unsent logs are saved in a queue capped at **500 entries or 4 MiB** under `/var/lib/incidentix/agent.cursor.pending`; delivery resumes when the API is reachable. The agent pauses log reading if that queue fills, leaving the journal cursor unchanged so logs can be read again after recovery.
+- **401 or 403 response:** the agent stops and prints an authentication error. Systemd leaves it stopped instead of restarting in a loop. Confirm that the token belongs to this server in the dashboard, update `AUTH_TOKEN`, then start the service again.
+- **Other 4xx response:** the agent stops and reports the rejected request status; inspect the API URL and agent/API version, correct the configuration, then start the service again.
+- **No logs in the dashboard:** check that `LOG_UNIT` names an existing application service and inspect `journalctl -u incidentix-agent`. Leaving both `LOG_UNIT` and `LOG_IDENTIFIER` empty disables log collection; metric monitoring still runs.
+
+#### CI
+
+GitHub Actions runs Go tests and vet, builds the frontend, and runs `docker compose build server` for pull requests and pushes to `main` or `master`. A passing push to either branch also publishes the API image to Docker Hub; configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets. Pushing a version tag such as `v0.1.0` builds and publishes the Linux agent binaries, installer, systemd unit, and checksums as a GitHub Release. The `server` Compose service has a `build` definition that points to the repository Dockerfile.
 
 ---
 

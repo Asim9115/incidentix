@@ -2,6 +2,9 @@
 services:
   server:
     image: asim9115/incidentix-server:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: incidentix-server
     restart: unless-stopped
 
