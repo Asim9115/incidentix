@@ -3,6 +3,7 @@
 Incidentix is a lightweight Linux server monitoring and incident alerting system. A Go agent (`cmd/agent`) collects host CPU, memory, and disk metrics plus `systemd`/`journald` logs, detects threshold breaches and HTTP error bursts, and ships telemetry to a Go API (`cmd/api`) backed by PostgreSQL with Discord webhook alerts and a React console (`web/incidentix-frontend`).
 
 ---
+<img width="1912" height="909" alt="image" src="https://github.com/user-attachments/assets/3f04650c-4892-4607-b851-dd33d6047509" />
 
 ## Features
 
